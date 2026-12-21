@@ -1,7 +1,9 @@
 #include "vo/baseline_vo.hpp"
 #include "vo/feature_tracking.hpp"
+#include "vo_utils.hpp"
 
-#include <algorithm>
+#include <cmath>
+#include <limits>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
@@ -9,9 +11,6 @@
 #include <vector>
 
 #include <opencv2/calib3d.hpp>
-#include <opencv2/features2d.hpp>
-#include <opencv2/imgproc.hpp>
-#include <opencv2/video/tracking.hpp>
 
 namespace vo
 {
@@ -31,41 +30,6 @@ cv::Mat to_cv_camera_matrix(const Eigen::Matrix3d& K)
     }
 
     return camera_matrix;
-}
-
-Eigen::Matrix4d make_pose_matrix(const Eigen::Matrix3d& R_world_camera,
-                                 const Eigen::Vector3d& t_world_camera)
-{
-    Eigen::Matrix4d pose = Eigen::Matrix4d::Identity();
-    pose.block<3, 3>(0, 0) = R_world_camera;
-    pose.block<3, 1>(0, 3) = t_world_camera;
-    return pose;
-}
-
-bool read_next_gray_frame(dataset::ImageSequence& sequence, cv::Mat& gray)
-{
-    cv::Mat frame;
-    if (!sequence.get_next_frame(frame) || frame.empty())
-    {
-        return false;
-    }
-
-    switch (frame.channels())
-    {
-    case 1:
-        gray = frame;
-        break;
-    case 3:
-        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-        break;
-    case 4:
-        cv::cvtColor(frame, gray, cv::COLOR_BGRA2GRAY);
-        break;
-    default:
-        return false;
-    }
-
-    return !gray.empty();
 }
 
 bool estimate_relative_motion(const cv::Mat& previous_gray, const cv::Mat& current_gray,
@@ -122,16 +86,18 @@ bool estimate_relative_motion(const cv::Mat& previous_gray, const cv::Mat& curre
 
     t_current_previous << t64.at<double>(0, 0), t64.at<double>(1, 0), t64.at<double>(2, 0);
 
-    return true;
+    return R_current_previous.allFinite() && t_current_previous.allFinite();
 }
 
 } // namespace
 
 BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineVOConfig& config)
 {
-    if (config.fast_threshold <= 0 || config.ransac_probability <= 0.0
-        || config.ransac_probability > 1.0 || config.ransac_threshold_pixels <= 0.0
-        || config.min_inliers < 5)
+    if (config.fast_threshold <= 0 || !std::isfinite(config.ransac_probability)
+        || config.ransac_probability <= 0.0 || config.ransac_probability >= 1.0
+        || !std::isfinite(config.ransac_threshold_pixels) || config.ransac_threshold_pixels <= 0.0
+        || config.min_inliers < 5
+        || config.min_inliers > static_cast<std::size_t>(std::numeric_limits<int>::max()))
     {
         throw std::invalid_argument("Invalid baseline VO configuration.");
     }
@@ -140,7 +106,7 @@ BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineV
     sequence.reset_stream();
 
     cv::Mat previous_gray;
-    if (!read_next_gray_frame(sequence, previous_gray))
+    if (!detail::read_next_gray_frame(sequence, previous_gray))
     {
         throw std::runtime_error("Could not read the first image frame.");
     }
@@ -151,7 +117,7 @@ BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineV
     Eigen::Vector3d t_world_camera = Eigen::Vector3d::Zero();
 
     BaselineVOResult result;
-    result.poses.push_back(make_pose_matrix(R_world_camera, t_world_camera));
+    result.poses.push_back(detail::make_pose_matrix(R_world_camera, t_world_camera));
 
     std::size_t processed_frames = 1;
 
@@ -159,7 +125,7 @@ BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineV
            && (config.max_frames == 0 || processed_frames < config.max_frames))
     {
         cv::Mat current_gray;
-        if (!read_next_gray_frame(sequence, current_gray))
+        if (!detail::read_next_gray_frame(sequence, current_gray))
         {
             throw std::runtime_error(
                 "An image frame could not be decoded; stopping to preserve trajectory alignment.");
@@ -177,14 +143,8 @@ BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineV
 
         if (motion_found)
         {
-            // recoverPose gives the transform from the previous camera frame
-            // to the current camera frame. Invert it to update camera pose in world.
-            const Eigen::Matrix3d R_previous_world = R_world_camera;
-            const Eigen::Matrix3d R_previous_current = R_current_previous.transpose();
-
-            R_world_camera = R_previous_world * R_previous_current;
-            t_world_camera =
-                t_world_camera - R_previous_world * R_previous_current * t_current_previous;
+            detail::update_world_pose(R_world_camera, t_world_camera, R_current_previous,
+                                      t_current_previous);
 
             ++result.successful_pairs;
         }
@@ -194,7 +154,7 @@ BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineV
         }
 
         // Keep one output pose per input frame, even when motion estimation fails.
-        result.poses.push_back(make_pose_matrix(R_world_camera, t_world_camera));
+        result.poses.push_back(detail::make_pose_matrix(R_world_camera, t_world_camera));
         previous_gray = current_gray;
         ++processed_frames;
     }

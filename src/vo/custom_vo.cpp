@@ -4,9 +4,10 @@
 #include "vo/feature_tracking.hpp"
 #include "vo/pose_recovery.hpp"
 
-#include <opencv2/imgproc.hpp>
+#include "vo_utils.hpp"
 
 #include <cmath>
+#include <limits>
 #include <stdexcept>
 #include <vector>
 
@@ -18,41 +19,6 @@ namespace vo
 {
 namespace
 {
-
-bool read_next_gray_frame(dataset::ImageSequence& sequence, cv::Mat& gray)
-{
-    cv::Mat frame;
-    if (!sequence.get_next_frame(frame) || frame.empty())
-    {
-        return false;
-    }
-
-    switch (frame.channels())
-    {
-    case 1:
-        gray = frame;
-        break;
-    case 3:
-        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-        break;
-    case 4:
-        cv::cvtColor(frame, gray, cv::COLOR_BGRA2GRAY);
-        break;
-    default:
-        return false;
-    }
-
-    return !gray.empty();
-}
-
-Eigen::Matrix4d make_pose_matrix(const Eigen::Matrix3d& rotation,
-                                 const Eigen::Vector3d& translation)
-{
-    Eigen::Matrix4d pose = Eigen::Matrix4d::Identity();
-    pose.block<3, 3>(0, 0) = rotation;
-    pose.block<3, 1>(0, 3) = translation;
-    return pose;
-}
 
 std::vector<Eigen::Vector2d> normalize_points(const std::vector<cv::Point2f>& pixels,
                                               const Eigen::Matrix3d& K_inverse)
@@ -164,7 +130,9 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
 {
 
     if (config.fast_threshold <= 0 || config.ransac_max_iterations <= 0
-        || config.sampson_threshold <= 0.0 || config.min_inliers < 5)
+        || !std::isfinite(config.sampson_threshold) || config.sampson_threshold <= 0.0
+        || config.min_inliers < 5
+        || config.min_inliers > static_cast<std::size_t>(std::numeric_limits<int>::max()))
     {
         throw std::invalid_argument("Invalid custom VO configuration.");
     }
@@ -180,7 +148,7 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
     sequence.reset_stream();
 
     cv::Mat previous_gray;
-    if (!read_next_gray_frame(sequence, previous_gray))
+    if (!detail::read_next_gray_frame(sequence, previous_gray))
     {
         throw std::runtime_error("Could not read the first image frame.");
     }
@@ -189,7 +157,7 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
     Eigen::Vector3d t_world_camera = Eigen::Vector3d::Zero();
 
     CustomVOResult result;
-    result.poses.push_back(make_pose_matrix(R_world_camera, t_world_camera));
+    result.poses.push_back(detail::make_pose_matrix(R_world_camera, t_world_camera));
 
     std::size_t processed_frames = 1;
 
@@ -197,7 +165,7 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
            && (config.max_frames == 0 || processed_frames < config.max_frames))
     {
         cv::Mat current_gray;
-        if (!read_next_gray_frame(sequence, current_gray))
+        if (!detail::read_next_gray_frame(sequence, current_gray))
         {
             throw std::runtime_error(
                 "An image frame could not be decoded; stopping to preserve trajectory alignment.");
@@ -252,17 +220,19 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
                                                            ransac_result.inlier_mask, pose_result);
                 }
 
+                motion_found =
+                    motion_found && pose_result.positive_depth_count >= config.min_inliers
+                    && pose_result.rotation.allFinite() && pose_result.translation.allFinite()
+                    && pose_result.translation.norm() > 0.0;
+
                 if (motion_found)
                 {
                     // Translation from monocular geometry has direction but no metric scale.
                     const Eigen::Vector3d translation_direction =
                         pose_result.translation.normalized();
 
-                    // Convert previous-to-current motion into the camera pose in world.
-                    const Eigen::Matrix3d R_previous_current = pose_result.rotation.transpose();
-
-                    t_world_camera -= R_world_camera * R_previous_current * translation_direction;
-                    R_world_camera = R_world_camera * R_previous_current;
+                    detail::update_world_pose(R_world_camera, t_world_camera, pose_result.rotation,
+                                              translation_direction);
 
                     result.total_inliers += ransac_result.inlier_count;
                     ++result.successful_pairs;
@@ -275,7 +245,7 @@ CustomVOResult run_custom_vo(dataset::KittiDataset& dataset, const CustomVOConfi
             ++result.skipped_pairs;
         }
 
-        result.poses.push_back(make_pose_matrix(R_world_camera, t_world_camera));
+        result.poses.push_back(detail::make_pose_matrix(R_world_camera, t_world_camera));
         previous_gray = current_gray;
         ++processed_frames;
     }
