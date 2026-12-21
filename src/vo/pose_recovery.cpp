@@ -16,6 +16,7 @@ bool triangulate_with_projection_matrices(const Eigen::Vector2d& point1,
                                           const Eigen::Matrix<double, 3, 4>& P2,
                                           Eigen::Vector3d& point3d)
 {
+    // Two homogeneous projection equations per view give A * X = 0.
     Eigen::Matrix4d A;
 
     A.row(0) = point1.x() * P1.row(2) - P1.row(0);
@@ -30,6 +31,7 @@ bool triangulate_with_projection_matrices(const Eigen::Vector2d& point1,
         return false;
     }
 
+    // The last right singular vector minimizes the homogeneous residual.
     const Eigen::Vector4d X = svd.matrixV().col(3);
 
     if (!X.allFinite() || std::abs(X.w()) < 1e-12)
@@ -72,8 +74,8 @@ bool recover_pose_cheirality(const Eigen::Matrix3d& essential_matrix,
 {
     result = PoseRecoveryResult{};
 
-    if (!essential_matrix.allFinite() || points1.size() != points2.size()
-        || points1.size() != inlier_mask.size())
+    if (!essential_matrix.allFinite() || essential_matrix.cwiseAbs().maxCoeff() == 0.0
+        || points1.size() != points2.size() || points1.size() != inlier_mask.size())
     {
         return false;
     }
@@ -108,6 +110,7 @@ bool recover_pose_cheirality(const Eigen::Matrix3d& essential_matrix,
     Eigen::Matrix3d U = svd.matrixU();
     Eigen::Matrix3d V = svd.matrixV();
 
+    // Choose proper orthogonal factors so both candidate rotations have det(R) = +1.
     if (U.determinant() < 0.0)
     {
         U.col(2) *= -1.0;
@@ -125,6 +128,7 @@ bool recover_pose_cheirality(const Eigen::Matrix3d& essential_matrix,
     const Eigen::Matrix3d R2 = U * W.transpose() * V.transpose();
     const Eigen::Vector3d t = U.col(2);
 
+    // E determines two rotations and two signs of the unit translation.
     const Eigen::Matrix3d rotations[] = {R1, R1, R2, R2};
     const Eigen::Vector3d translations[] = {t, -t, t, -t};
 

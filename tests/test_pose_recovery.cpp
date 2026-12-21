@@ -1,4 +1,3 @@
-
 #include "vo/pose_recovery.hpp"
 
 #include <Eigen/Geometry>
@@ -87,7 +86,7 @@ int main()
         require((result.rotation - R).norm() < 1e-6,
                 "Recovered rotation does not match ground truth.");
 
-        require(std::abs(result.translation.normalized().dot(t.normalized())) > 1.0 - 1e-6,
+        require(result.translation.normalized().dot(t.normalized()) > 1.0 - 1e-6,
                 "Recovered translation direction is incorrect.");
 
         require(result.positive_depth_count == 30,
@@ -96,10 +95,39 @@ int main()
         require(result.points3d.size() == points1.size(),
                 "Triangulated point vector has an incorrect size.");
 
+        require(std::abs(result.translation.norm() - 1.0) < 1e-8,
+                "Recovered translation is not unit length.");
+        require(std::abs(result.rotation.determinant() - 1.0) < 1e-8,
+                "Recovered rotation is not proper.");
+
+        for (int i = 0; i < 30; ++i)
+        {
+            const Eigen::Vector3d expected(-0.8 + 0.055 * i, -0.4 + 0.07 * (i % 11),
+                                           4.0 + 0.12 * i);
+            const Eigen::Vector3d& X = result.points3d[i];
+            require(X.allFinite(), "Valid point is not finite.");
+            require((X - expected / t.norm()).norm() < 1e-6,
+                    "Recovered point has incorrect coordinates or scale.");
+            require(X.z() > 0.0 && (result.rotation * X + result.translation).z() > 0.0,
+                    "Recovered point violates cheirality.");
+        }
+
+        for (std::size_t i = 30; i < points1.size(); ++i)
+        {
+            require(result.points3d[i].array().isNaN().all(),
+                    "Masked outlier was not stored as NaN.");
+        }
+
         std::cout << "Positive-depth points: " << result.positive_depth_count << '\n';
         std::cout << "Rotation recovery passed.\n";
         std::cout << "Translation direction recovery passed.\n";
         std::cout << "DLT triangulation passed.\n";
+        require(
+            !vo::recover_pose_cheirality(Eigen::Matrix3d::Zero(), points1, points2, mask, result),
+            "Zero essential matrix was accepted.");
+        require(!result.success && result.points3d.empty() && result.positive_depth_count == 0,
+                "Failed recovery did not reset the result.");
+
         std::cout << "Pose recovery test passed.\n";
 
         return 0;
