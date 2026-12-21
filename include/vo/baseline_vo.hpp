@@ -28,12 +28,10 @@ struct BaselineVOResult
     std::size_t skipped_pairs = 0;
 };
 
-BaselineVOResult run_baseline_vo(
-    dataset::KittiDataset& dataset,
-    const BaselineVOConfig& config = BaselineVOConfig{});
+BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset,
+                                 const BaselineVOConfig& config = BaselineVOConfig{});
 
-bool save_kitti_trajectory(
-    const std::vector<Eigen::Matrix4d>& poses,
-    const std::filesystem::path& output_path);
+bool save_kitti_trajectory(const std::vector<Eigen::Matrix4d>& poses,
+                           const std::filesystem::path& output_path);
 
 } // namespace vo

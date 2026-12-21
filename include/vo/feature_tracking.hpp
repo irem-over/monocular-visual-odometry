@@ -18,10 +18,7 @@ struct FeatureMatches
     }
 };
 
-bool track_features(
-    const cv::Mat& previous_gray,
-    const cv::Mat& current_gray,
-    int fast_threshold,
-    FeatureMatches& matches);
+bool track_features(const cv::Mat& previous_gray, const cv::Mat& current_gray, int fast_threshold,
+                    FeatureMatches& matches);
 
 } // namespace vo

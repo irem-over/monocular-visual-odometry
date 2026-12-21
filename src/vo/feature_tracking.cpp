@@ -8,19 +8,14 @@
 namespace vo
 {
 
-bool track_features(
-    const cv::Mat& previous_gray,
-    const cv::Mat& current_gray,
-    int fast_threshold,
-    FeatureMatches& matches)
+bool track_features(const cv::Mat& previous_gray, const cv::Mat& current_gray, int fast_threshold,
+                    FeatureMatches& matches)
 {
     matches.previous.clear();
     matches.current.clear();
 
-    if (previous_gray.empty() ||
-        current_gray.empty() ||
-        fast_threshold <= 0 ||
-        previous_gray.size() != current_gray.size())
+    if (previous_gray.empty() || current_gray.empty() || fast_threshold <= 0
+        || previous_gray.size() != current_gray.size())
     {
         return false;
     }
@@ -40,18 +35,11 @@ bool track_features(
     std::vector<unsigned char> status;
     std::vector<float> tracking_errors;
 
-    cv::calcOpticalFlowPyrLK(
-        previous_gray,
-        current_gray,
-        points_previous,
-        points_current,
-        status,
-        tracking_errors);
+    cv::calcOpticalFlowPyrLK(previous_gray, current_gray, points_previous, points_current, status,
+                             tracking_errors);
 
-    const std::size_t count = std::min(
-        {points_previous.size(),
-         points_current.size(),
-         status.size()});
+    const std::size_t count =
+        std::min({points_previous.size(), points_current.size(), status.size()});
 
     for (std::size_t i = 0; i < count; ++i)
     {

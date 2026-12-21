@@ -9,9 +9,11 @@
 
 #include "dataset/kitti_dataset.hpp"
 
-namespace vo {
+namespace vo
+{
 
-struct CustomVOConfig {
+struct CustomVOConfig
+{
     int fast_threshold = 20;
     int ransac_max_iterations = 500;
     double sampson_threshold = 1e-5;
@@ -22,7 +24,8 @@ struct CustomVOConfig {
     bool use_opencv_pose_recovery = false;
 };
 
-struct CustomVOResult {
+struct CustomVOResult
+{
     std::vector<Eigen::Matrix4d> poses;
     std::size_t attempted_pairs = 0;
     std::size_t successful_pairs = 0;
@@ -30,8 +33,7 @@ struct CustomVOResult {
     std::size_t total_inliers = 0;
 };
 
-CustomVOResult run_custom_vo(
-    dataset::KittiDataset& dataset,
-    const CustomVOConfig& config = CustomVOConfig{});
+CustomVOResult run_custom_vo(dataset::KittiDataset& dataset,
+                             const CustomVOConfig& config = CustomVOConfig{});
 
 } // namespace vo

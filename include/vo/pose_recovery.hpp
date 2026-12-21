@@ -6,9 +6,11 @@
 
 #include <Eigen/Core>
 
-namespace vo {
+namespace vo
+{
 
-struct PoseRecoveryResult {
+struct PoseRecoveryResult
+{
     bool success = false;
 
     Eigen::Matrix3d rotation = Eigen::Matrix3d::Identity();
@@ -19,22 +21,15 @@ struct PoseRecoveryResult {
 };
 
 // Triangulates one normalized image correspondence using DLT.
-bool triangulate_dlt(
-    const Eigen::Vector2d& point1,
-    const Eigen::Vector2d& point2,
-    const Eigen::Matrix3d& rotation,
-    const Eigen::Vector3d& translation,
-    Eigen::Vector3d& point3d
-);
+bool triangulate_dlt(const Eigen::Vector2d& point1, const Eigen::Vector2d& point2,
+                     const Eigen::Matrix3d& rotation, const Eigen::Vector3d& translation,
+                     Eigen::Vector3d& point3d);
 
 // Selects the correct (R, t) among the four essential-matrix solutions
 // using the cheirality condition.
-bool recover_pose_cheirality(
-    const Eigen::Matrix3d& essential_matrix,
-    const std::vector<Eigen::Vector2d>& points1,
-    const std::vector<Eigen::Vector2d>& points2,
-    const std::vector<bool>& inlier_mask,
-    PoseRecoveryResult& result
-);
+bool recover_pose_cheirality(const Eigen::Matrix3d& essential_matrix,
+                             const std::vector<Eigen::Vector2d>& points1,
+                             const std::vector<Eigen::Vector2d>& points2,
+                             const std::vector<bool>& inlier_mask, PoseRecoveryResult& result);
 
 } // namespace vo

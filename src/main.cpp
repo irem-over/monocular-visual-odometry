@@ -7,14 +7,11 @@
 
 int main(int argc, char* argv[])
 {
-    const std::filesystem::path dataset_root =
-        (argc > 1) ? argv[1] : "data/kitti";
+    const std::filesystem::path dataset_root = (argc > 1) ? argv[1] : "data/kitti";
 
-    const std::string sequence_id =
-        (argc > 2) ? argv[2] : "00";
+    const std::string sequence_id = (argc > 2) ? argv[2] : "00";
 
-    std::filesystem::path output_path =
-        "results/sequence_" + sequence_id + "_baseline.txt";
+    std::filesystem::path output_path = "results/sequence_" + sequence_id + "_baseline.txt";
 
     if (argc > 3)
     {
@@ -26,9 +23,7 @@ int main(int argc, char* argv[])
         dataset::KittiDataset kitti_dataset(dataset_root, sequence_id);
 
         std::cout << "Sequence: " << sequence_id << "\n";
-        std::cout << "Frames: "
-                  << kitti_dataset.get_total_frames()
-                  << "\n";
+        std::cout << "Frames: " << kitti_dataset.get_total_frames() << "\n";
         vo::BaselineVOConfig config;
         config.max_frames = 0;
 
@@ -40,25 +35,19 @@ int main(int argc, char* argv[])
             return 1;
         }
 
-        std::cout << "Attempted frame pairs: "
-                  << result.attempted_pairs << "\n";
+        std::cout << "Attempted frame pairs: " << result.attempted_pairs << "\n";
 
-        std::cout << "Successful pose estimation: "
-                  << result.successful_pairs << "\n";
+        std::cout << "Successful pose estimation: " << result.successful_pairs << "\n";
 
-        std::cout << "Skipped pose estimation: "
-                  << result.skipped_pairs << "\n";
+        std::cout << "Skipped pose estimation: " << result.skipped_pairs << "\n";
 
-        std::cout << "Saved poses: "
-                  << result.poses.size() << "\n";
+        std::cout << "Saved poses: " << result.poses.size() << "\n";
 
-        std::cout << "Trajectory: "
-                  << output_path << "\n";
+        std::cout << "Trajectory: " << output_path << "\n";
     }
     catch (const std::exception& exception)
     {
-        std::cerr << "Baseline VO failed: "
-                  << exception.what() << "\n";
+        std::cerr << "Baseline VO failed: " << exception.what() << "\n";
 
         return 1;
     }

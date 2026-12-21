@@ -12,7 +12,8 @@ int main()
         const std::string calibration_file_path = "data/kitti/sequences/00/calib.txt";
         const std::string target_camera_id = "P0";
 
-        dataset::CameraCalibration camera_calibration = dataset::load_camera_calibration(calibration_file_path, target_camera_id);
+        dataset::CameraCalibration camera_calibration =
+            dataset::load_camera_calibration(calibration_file_path, target_camera_id);
 
         std::cout << std::fixed << std::setprecision(2);
         std::cout << "Calibration successfully loaded for camera: " << target_camera_id << "\n";

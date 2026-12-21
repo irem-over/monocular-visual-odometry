@@ -7,9 +7,11 @@
 
 #include <Eigen/Core>
 
-namespace vo {
+namespace vo
+{
 
-struct RansacConfig {
+struct RansacConfig
+{
     int max_iterations = 2000;
 
     // Sampson error squared threshold (normalized image coordinates).
@@ -19,7 +21,8 @@ struct RansacConfig {
     std::uint32_t random_seed = 42;
 };
 
-struct RansacResult {
+struct RansacResult
+{
     bool success = false;
     Eigen::Matrix3d essential_matrix = Eigen::Matrix3d::Zero();
     std::vector<bool> inlier_mask;
@@ -29,11 +32,8 @@ struct RansacResult {
 };
 
 // Input points must be normalized image coordinates.
-bool estimate_essential_ransac(
-    const std::vector<Eigen::Vector2d>& points1,
-    const std::vector<Eigen::Vector2d>& points2,
-    RansacResult& result,
-    const RansacConfig& config = {}
-);
+bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
+                               const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
+                               const RansacConfig& config = {});
 
 } // namespace vo

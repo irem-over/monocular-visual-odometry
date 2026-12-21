@@ -33,9 +33,8 @@ cv::Mat to_cv_camera_matrix(const Eigen::Matrix3d& K)
     return camera_matrix;
 }
 
-Eigen::Matrix4d make_pose_matrix(
-    const Eigen::Matrix3d& R_world_camera,
-    const Eigen::Vector3d& t_world_camera)
+Eigen::Matrix4d make_pose_matrix(const Eigen::Matrix3d& R_world_camera,
+                                 const Eigen::Vector3d& t_world_camera)
 {
     Eigen::Matrix4d pose = Eigen::Matrix4d::Identity();
     pose.block<3, 3>(0, 0) = R_world_camera;
@@ -53,38 +52,30 @@ bool read_next_gray_frame(dataset::ImageSequence& sequence, cv::Mat& gray)
 
     switch (frame.channels())
     {
-        case 1:
-            gray = frame;
-            break;
-        case 3:
-            cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
-            break;
-        case 4:
-            cv::cvtColor(frame, gray, cv::COLOR_BGRA2GRAY);
-            break;
-        default:
-            return false;
+    case 1:
+        gray = frame;
+        break;
+    case 3:
+        cv::cvtColor(frame, gray, cv::COLOR_BGR2GRAY);
+        break;
+    case 4:
+        cv::cvtColor(frame, gray, cv::COLOR_BGRA2GRAY);
+        break;
+    default:
+        return false;
     }
 
     return !gray.empty();
 }
 
-bool estimate_relative_motion(
-    const cv::Mat& previous_gray,
-    const cv::Mat& current_gray,
-    const cv::Mat& camera_matrix,
-    const BaselineVOConfig& config,
-    Eigen::Matrix3d& R_current_previous,
-    Eigen::Vector3d& t_current_previous,
-    int& inlier_count)
+bool estimate_relative_motion(const cv::Mat& previous_gray, const cv::Mat& current_gray,
+                              const cv::Mat& camera_matrix, const BaselineVOConfig& config,
+                              Eigen::Matrix3d& R_current_previous,
+                              Eigen::Vector3d& t_current_previous, int& inlier_count)
 {
     FeatureMatches matches;
 
-    if (!track_features(
-            previous_gray,
-            current_gray,
-            config.fast_threshold,
-            matches))
+    if (!track_features(previous_gray, current_gray, config.fast_threshold, matches))
     {
         return false;
     }
@@ -92,15 +83,9 @@ bool estimate_relative_motion(
     const auto& good_previous = matches.previous;
     const auto& good_current = matches.current;
     cv::Mat inlier_mask;
-    cv::Mat essential = cv::findEssentialMat(
-        good_previous,
-        good_current,
-        camera_matrix,
-        cv::RANSAC,
-        config.ransac_probability,
-        config.ransac_threshold_pixels,
-        1000,
-        inlier_mask);
+    cv::Mat essential = cv::findEssentialMat(good_previous, good_current, camera_matrix, cv::RANSAC,
+                                             config.ransac_probability,
+                                             config.ransac_threshold_pixels, 1000, inlier_mask);
 
     if (essential.empty() || essential.rows != 3 || essential.cols != 3)
     {
@@ -109,14 +94,8 @@ bool estimate_relative_motion(
 
     cv::Mat R_cv;
     cv::Mat t_cv;
-    inlier_count = cv::recoverPose(
-        essential,
-        good_previous,
-        good_current,
-        camera_matrix,
-        R_cv,
-        t_cv,
-        inlier_mask);
+    inlier_count = cv::recoverPose(essential, good_previous, good_current, camera_matrix, R_cv,
+                                   t_cv, inlier_mask);
 
     if (inlier_count < static_cast<int>(config.min_inliers))
     {
@@ -141,25 +120,18 @@ bool estimate_relative_motion(
         }
     }
 
-    t_current_previous <<
-        t64.at<double>(0, 0),
-        t64.at<double>(1, 0),
-        t64.at<double>(2, 0);
+    t_current_previous << t64.at<double>(0, 0), t64.at<double>(1, 0), t64.at<double>(2, 0);
 
     return true;
 }
 
 } // namespace
 
-BaselineVOResult run_baseline_vo(
-    dataset::KittiDataset& dataset,
-    const BaselineVOConfig& config)
+BaselineVOResult run_baseline_vo(dataset::KittiDataset& dataset, const BaselineVOConfig& config)
 {
-    if (config.fast_threshold <= 0 ||
-        config.ransac_probability <= 0.0 ||
-        config.ransac_probability > 1.0 ||
-        config.ransac_threshold_pixels <= 0.0 ||
-        config.min_inliers < 5)
+    if (config.fast_threshold <= 0 || config.ransac_probability <= 0.0
+        || config.ransac_probability > 1.0 || config.ransac_threshold_pixels <= 0.0
+        || config.min_inliers < 5)
     {
         throw std::invalid_argument("Invalid baseline VO configuration.");
     }
@@ -173,8 +145,7 @@ BaselineVOResult run_baseline_vo(
         throw std::runtime_error("Could not read the first image frame.");
     }
 
-    const cv::Mat K = to_cv_camera_matrix(
-        dataset.get_calibration().intrinsic_matrix);
+    const cv::Mat K = to_cv_camera_matrix(dataset.get_calibration().intrinsic_matrix);
 
     Eigen::Matrix3d R_world_camera = Eigen::Matrix3d::Identity();
     Eigen::Vector3d t_world_camera = Eigen::Vector3d::Zero();
@@ -184,7 +155,8 @@ BaselineVOResult run_baseline_vo(
 
     std::size_t processed_frames = 1;
 
-    while (sequence.has_next_frame() && (config.max_frames == 0 || processed_frames < config.max_frames))
+    while (sequence.has_next_frame()
+           && (config.max_frames == 0 || processed_frames < config.max_frames))
     {
         cv::Mat current_gray;
         if (!read_next_gray_frame(sequence, current_gray))
@@ -199,14 +171,9 @@ BaselineVOResult run_baseline_vo(
         Eigen::Vector3d t_current_previous = Eigen::Vector3d::Zero();
         int inlier_count = 0;
 
-        const bool motion_found = estimate_relative_motion(
-            previous_gray,
-            current_gray,
-            K,
-            config,
-            R_current_previous,
-            t_current_previous,
-            inlier_count);
+        const bool motion_found =
+            estimate_relative_motion(previous_gray, current_gray, K, config, R_current_previous,
+                                     t_current_previous, inlier_count);
 
         if (motion_found)
         {
@@ -216,8 +183,8 @@ BaselineVOResult run_baseline_vo(
             const Eigen::Matrix3d R_previous_current = R_current_previous.transpose();
 
             R_world_camera = R_previous_world * R_previous_current;
-            t_world_camera = t_world_camera -
-                R_previous_world * R_previous_current * t_current_previous;
+            t_world_camera =
+                t_world_camera - R_previous_world * R_previous_current * t_current_previous;
 
             ++result.successful_pairs;
         }
@@ -235,9 +202,8 @@ BaselineVOResult run_baseline_vo(
     return result;
 }
 
-bool save_kitti_trajectory(
-    const std::vector<Eigen::Matrix4d>& poses,
-    const std::filesystem::path& output_path)
+bool save_kitti_trajectory(const std::vector<Eigen::Matrix4d>& poses,
+                           const std::filesystem::path& output_path)
 {
     if (output_path.empty())
     {

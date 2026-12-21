@@ -9,14 +9,14 @@
 #include <random>
 #include <utility>
 
-namespace vo {
-namespace {
+namespace vo
+{
+namespace
+{
 
-double sampson_error(
-    const Eigen::Matrix3d& E,
-    const Eigen::Vector2d& point1,
-    const Eigen::Vector2d& point2
-) {
+double sampson_error(const Eigen::Matrix3d& E, const Eigen::Vector2d& point1,
+                     const Eigen::Vector2d& point2)
+{
     const Eigen::Vector3d x1(point1.x(), point1.y(), 1.0);
     const Eigen::Vector3d x2(point2.x(), point2.y(), 1.0);
 
@@ -25,40 +25,38 @@ double sampson_error(
 
     const double numerator = x2.dot(Ex1);
     const double denominator =
-        Ex1.x() * Ex1.x() + Ex1.y() * Ex1.y()
-        + Etx2.x() * Etx2.x() + Etx2.y() * Etx2.y();
+        Ex1.x() * Ex1.x() + Ex1.y() * Ex1.y() + Etx2.x() * Etx2.x() + Etx2.y() * Etx2.y();
 
-    if (denominator < 1e-12) {
+    if (denominator < 1e-12)
+    {
         return std::numeric_limits<double>::infinity();
     }
 
     return (numerator * numerator) / denominator;
 }
 
-bool score_model(
-    const Eigen::Matrix3d& E,
-    const std::vector<Eigen::Vector2d>& points1,
-    const std::vector<Eigen::Vector2d>& points2,
-    double threshold,
-    std::vector<bool>& mask,
-    std::size_t& inlier_count,
-    double& mean_error
-) {
+bool score_model(const Eigen::Matrix3d& E, const std::vector<Eigen::Vector2d>& points1,
+                 const std::vector<Eigen::Vector2d>& points2, double threshold,
+                 std::vector<bool>& mask, std::size_t& inlier_count, double& mean_error)
+{
     mask.assign(points1.size(), false);
     inlier_count = 0;
     double total_error = 0.0;
 
-    for (std::size_t i = 0; i < points1.size(); ++i) {
+    for (std::size_t i = 0; i < points1.size(); ++i)
+    {
         const double error = sampson_error(E, points1[i], points2[i]);
 
-        if (std::isfinite(error) && error < threshold) {
+        if (std::isfinite(error) && error < threshold)
+        {
             mask[i] = true;
             ++inlier_count;
             total_error += error;
         }
     }
 
-    if (inlier_count == 0) {
+    if (inlier_count == 0)
+    {
         mean_error = std::numeric_limits<double>::infinity();
         return false;
     }
@@ -69,25 +67,23 @@ bool score_model(
 
 } // namespace
 
-bool estimate_essential_ransac(
-    const std::vector<Eigen::Vector2d>& points1,
-    const std::vector<Eigen::Vector2d>& points2,
-    RansacResult& result,
-    const RansacConfig& config
-) {
+bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
+                               const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
+                               const RansacConfig& config)
+{
     result = RansacResult{};
 
-    if (points1.size() != points2.size()
-        || points1.size() < 5
-        || config.max_iterations <= 0
-        || config.sampson_threshold <= 0.0
-        || config.min_inliers < 5
-        || config.min_inliers > points1.size()) {
+    if (points1.size() != points2.size() || points1.size() < 5 || config.max_iterations <= 0
+        || config.sampson_threshold <= 0.0 || config.min_inliers < 5
+        || config.min_inliers > points1.size())
+    {
         return false;
     }
 
-    for (std::size_t i = 0; i < points1.size(); ++i) {
-        if (!points1[i].allFinite() || !points2[i].allFinite()) {
+    for (std::size_t i = 0; i < points1.size(); ++i)
+    {
+        if (!points1[i].allFinite() || !points2[i].allFinite())
+        {
             return false;
         }
     }
@@ -101,21 +97,25 @@ bool estimate_essential_ransac(
     double best_error = std::numeric_limits<double>::infinity();
     Eigen::Matrix3d best_E = Eigen::Matrix3d::Zero();
 
-    for (int iteration = 0; iteration < config.max_iterations; ++iteration) {
+    for (int iteration = 0; iteration < config.max_iterations; ++iteration)
+    {
         std::shuffle(indices.begin(), indices.end(), rng);
 
         std::array<Eigen::Vector2d, 5> sample1;
         std::array<Eigen::Vector2d, 5> sample2;
 
-        for (int i = 0; i < 5; ++i) {
+        for (int i = 0; i < 5; ++i)
+        {
             sample1[i] = points1[indices[i]];
             sample2[i] = points2[indices[i]];
         }
 
         const auto candidates = solve_five_point(sample1, sample2);
 
-        for (const Eigen::Matrix3d& candidate : candidates) {
-            if (!candidate.allFinite()) {
+        for (const Eigen::Matrix3d& candidate : candidates)
+        {
+            if (!candidate.allFinite())
+            {
                 continue;
             }
 
@@ -123,24 +123,18 @@ bool estimate_essential_ransac(
             std::size_t current_count = 0;
             double current_error = 0.0;
 
-            if (!score_model(
-                candidate,
-                points1,
-                points2,
-                config.sampson_threshold,
-                current_mask,
-                current_count,
-                current_error
-            )) {
+            if (!score_model(candidate, points1, points2, config.sampson_threshold, current_mask,
+                             current_count, current_error))
+            {
                 continue;
             }
 
             const bool better_model =
                 current_count > best_count
-                || (current_count == best_count
-                    && current_error < best_error);
+                || (current_count == best_count && current_error < best_error);
 
-            if (better_model) {
+            if (better_model)
+            {
                 best_count = current_count;
                 best_error = current_error;
                 best_mask = std::move(current_mask);
@@ -151,7 +145,8 @@ bool estimate_essential_ransac(
         result.iterations = iteration + 1;
     }
 
-    if (best_count < config.min_inliers) {
+    if (best_count < config.min_inliers)
+    {
         return false;
     }
 
