@@ -1,9 +1,11 @@
-
 #include "vo/essential_ransac.hpp"
 
 #include <Eigen/Geometry>
 
+#include <algorithm>
+#include <cmath>
 #include <iostream>
+#include <limits>
 #include <random>
 #include <stdexcept>
 #include <vector>
@@ -95,10 +97,60 @@ int main()
                 "RANSAC rejected too many valid correspondences.");
         require(rejected_outliers >= 8, "RANSAC failed to reject enough outliers.");
 
+        require(result.essential_matrix.allFinite(), "Non-finite essential matrix.");
+        require(std::isfinite(result.mean_sampson_error), "Non-finite mean error.");
+        require(result.mean_sampson_error >= 0.0
+                    && result.mean_sampson_error < config.sampson_threshold,
+                "Mean inlier error is outside the threshold.");
+        require(result.inlier_count
+                    == static_cast<std::size_t>(
+                        std::count(result.inlier_mask.begin(), result.inlier_mask.end(), true)),
+                "Inlier count does not match the mask.");
+        require(result.iterations == config.max_iterations, "Unexpected iteration count.");
+
         std::cout << "RANSAC inliers: " << result.inlier_count << '\n';
         std::cout << "Correctly classified inliers: " << correctly_classified_inliers << '\n';
         std::cout << "Rejected outliers: " << rejected_outliers << '\n';
         std::cout << "Iterations: " << result.iterations << '\n';
+        // Reuse a successful result to verify that invalid input resets it.
+        const auto expect_failure = [&](const std::vector<Eigen::Vector2d>& a,
+                                        const std::vector<Eigen::Vector2d>& b,
+                                        const vo::RansacConfig& invalid_config)
+        {
+            vo::RansacResult failed = result;
+            require(!vo::estimate_essential_ransac(a, b, failed, invalid_config),
+                    "Invalid input was accepted.");
+            require(!failed.success && failed.inlier_mask.empty() && failed.inlier_count == 0
+                        && failed.iterations == 0,
+                    "Failed result was not reset.");
+        };
+
+        auto invalid_config = config;
+        for (double threshold : {0.0, -1.0, std::numeric_limits<double>::infinity(),
+                                 std::numeric_limits<double>::quiet_NaN()})
+        {
+            invalid_config.sampson_threshold = threshold;
+            expect_failure(points1, points2, invalid_config);
+        }
+
+        invalid_config = config;
+        invalid_config.max_iterations = 0;
+        expect_failure(points1, points2, invalid_config);
+        invalid_config = config;
+        invalid_config.min_inliers = 4;
+        expect_failure(points1, points2, invalid_config);
+        invalid_config.min_inliers = points1.size() + 1;
+        expect_failure(points1, points2, invalid_config);
+
+        auto invalid_points = points2;
+        invalid_points.pop_back();
+        expect_failure(points1, invalid_points, config);
+        invalid_points = points2;
+        invalid_points[0].x() = std::numeric_limits<double>::quiet_NaN();
+        expect_failure(points1, invalid_points, config);
+        const std::vector<Eigen::Vector2d> too_few(4, Eigen::Vector2d::Zero());
+        expect_failure(too_few, too_few, config);
+
         std::cout << "RANSAC test passed.\n";
 
         return 0;

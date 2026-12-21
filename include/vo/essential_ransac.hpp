@@ -14,7 +14,7 @@ struct RansacConfig
 {
     int max_iterations = 2000;
 
-    // Sampson error squared threshold (normalized image coordinates).
+    // Threshold for the squared Sampson distance in normalized coordinates.
     double sampson_threshold = 1e-4;
 
     std::size_t min_inliers = 8;
@@ -31,7 +31,7 @@ struct RansacResult
     int iterations = 0;
 };
 
-// Input points must be normalized image coordinates.
+// Correspondences use normalized image coordinates and p2^T E p1 = 0.
 bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
                                const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
                                const RansacConfig& config = {});

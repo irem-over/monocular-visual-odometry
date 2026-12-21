@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
 #include <numeric>
 #include <random>
 #include <utility>
@@ -23,6 +24,7 @@ double sampson_error(const Eigen::Matrix3d& E, const Eigen::Vector2d& point1,
     const Eigen::Vector3d Ex1 = E * x1;
     const Eigen::Vector3d Etx2 = E.transpose() * x2;
 
+    // First-order approximation to the squared geometric correction error.
     const double numerator = x2.dot(Ex1);
     const double denominator =
         Ex1.x() * Ex1.x() + Ex1.y() * Ex1.y() + Etx2.x() * Etx2.x() + Etx2.y() * Etx2.y();
@@ -74,8 +76,8 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
     result = RansacResult{};
 
     if (points1.size() != points2.size() || points1.size() < 5 || config.max_iterations <= 0
-        || config.sampson_threshold <= 0.0 || config.min_inliers < 5
-        || config.min_inliers > points1.size())
+        || !std::isfinite(config.sampson_threshold) || config.sampson_threshold <= 0.0
+        || config.min_inliers < 5 || config.min_inliers > points1.size())
     {
         return false;
     }
@@ -99,6 +101,7 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
 
     for (int iteration = 0; iteration < config.max_iterations; ++iteration)
     {
+        // Sample five distinct correspondence indices without replacement.
         std::shuffle(indices.begin(), indices.end(), rng);
 
         std::array<Eigen::Vector2d, 5> sample1;
@@ -129,6 +132,7 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
                 continue;
             }
 
+            // Prefer consensus size; use mean inlier error to break ties.
             const bool better_model =
                 current_count > best_count
                 || (current_count == best_count && current_error < best_error);
