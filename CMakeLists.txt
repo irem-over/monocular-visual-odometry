@@ -29,12 +29,19 @@ target_link_libraries(dataset_lib PUBLIC
 add_library(vo_lib
     src/vo/baseline_vo.cpp
     src/vo/five_point_solver.cpp
+    src/vo/essential_ransac.cpp
+    src/vo/pose_recovery.cpp
+    src/vo/feature_tracking.cpp
+    src/vo/custom_vo.cpp
 )
 
 target_link_libraries(vo_lib PUBLIC dataset_lib)
 
 add_executable(monocular_vo src/main.cpp)
 target_link_libraries(monocular_vo PRIVATE vo_lib)
+
+add_executable(monocular_vo_custom src/custom_main.cpp)
+target_link_libraries(monocular_vo_custom PRIVATE vo_lib)
 
 add_executable(test_kitti_loader tests/test_kitti_loader.cpp)
 target_link_libraries(test_kitti_loader PRIVATE dataset_lib)
@@ -53,14 +60,26 @@ add_executable(test_five_point_solver
 )
 target_link_libraries(test_five_point_solver PRIVATE vo_lib)
 
+add_executable(test_essential_ransac
+    tests/test_essential_ransac.cpp
+)
+target_link_libraries(test_essential_ransac PRIVATE vo_lib)
+
+add_executable(test_pose_recovery
+    tests/test_pose_recovery.cpp
+)
+target_link_libraries(test_pose_recovery PRIVATE vo_lib)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME test_calibration COMMAND test_calibration)
     add_test(NAME test_pose COMMAND test_pose)
     add_test(NAME test_kitti_dataset COMMAND test_kitti_dataset)
     add_test(NAME test_five_point_solver COMMAND test_five_point_solver)
+    add_test(NAME test_essential_ransac COMMAND test_essential_ransac)
     set_tests_properties(
         test_calibration test_pose test_kitti_dataset
         PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
     )
+    add_test(NAME test_pose_recovery COMMAND test_pose_recovery)
 endif()

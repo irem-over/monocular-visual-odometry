@@ -1,4 +1,5 @@
 #include "vo/baseline_vo.hpp"
+#include "vo/feature_tracking.hpp"
 
 #include <algorithm>
 #include <fstream>
@@ -77,48 +78,19 @@ bool estimate_relative_motion(
     Eigen::Vector3d& t_current_previous,
     int& inlier_count)
 {
-    std::vector<cv::KeyPoint> keypoints;
-    cv::FAST(previous_gray, keypoints, config.fast_threshold, true);
+    FeatureMatches matches;
 
-    if (keypoints.size() < 5)
+    if (!track_features(
+            previous_gray,
+            current_gray,
+            config.fast_threshold,
+            matches))
     {
         return false;
     }
 
-    std::vector<cv::Point2f> points_previous;
-    cv::KeyPoint::convert(keypoints, points_previous);
-
-    std::vector<cv::Point2f> points_current;
-    std::vector<unsigned char> status;
-    std::vector<float> tracking_errors;
-
-    cv::calcOpticalFlowPyrLK(
-        previous_gray,
-        current_gray,
-        points_previous,
-        points_current,
-        status,
-        tracking_errors);
-
-    std::vector<cv::Point2f> good_previous;
-    std::vector<cv::Point2f> good_current;
-    const std::size_t count = std::min(
-        {points_previous.size(), points_current.size(), status.size()});
-
-    for (std::size_t i = 0; i < count; ++i)
-    {
-        if (status[i] != 0)
-        {
-            good_previous.push_back(points_previous[i]);
-            good_current.push_back(points_current[i]);
-        }
-    }
-
-    if (good_previous.size() < 5)
-    {
-        return false;
-    }
-
+    const auto& good_previous = matches.previous;
+    const auto& good_current = matches.current;
     cv::Mat inlier_mask;
     cv::Mat essential = cv::findEssentialMat(
         good_previous,

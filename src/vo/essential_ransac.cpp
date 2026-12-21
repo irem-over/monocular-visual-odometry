@@ -1,0 +1,167 @@
+#include "vo/essential_ransac.hpp"
+
+#include "vo/five_point_solver.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <numeric>
+#include <random>
+#include <utility>
+
+namespace vo {
+namespace {
+
+double sampson_error(
+    const Eigen::Matrix3d& E,
+    const Eigen::Vector2d& point1,
+    const Eigen::Vector2d& point2
+) {
+    const Eigen::Vector3d x1(point1.x(), point1.y(), 1.0);
+    const Eigen::Vector3d x2(point2.x(), point2.y(), 1.0);
+
+    const Eigen::Vector3d Ex1 = E * x1;
+    const Eigen::Vector3d Etx2 = E.transpose() * x2;
+
+    const double numerator = x2.dot(Ex1);
+    const double denominator =
+        Ex1.x() * Ex1.x() + Ex1.y() * Ex1.y()
+        + Etx2.x() * Etx2.x() + Etx2.y() * Etx2.y();
+
+    if (denominator < 1e-12) {
+        return std::numeric_limits<double>::infinity();
+    }
+
+    return (numerator * numerator) / denominator;
+}
+
+bool score_model(
+    const Eigen::Matrix3d& E,
+    const std::vector<Eigen::Vector2d>& points1,
+    const std::vector<Eigen::Vector2d>& points2,
+    double threshold,
+    std::vector<bool>& mask,
+    std::size_t& inlier_count,
+    double& mean_error
+) {
+    mask.assign(points1.size(), false);
+    inlier_count = 0;
+    double total_error = 0.0;
+
+    for (std::size_t i = 0; i < points1.size(); ++i) {
+        const double error = sampson_error(E, points1[i], points2[i]);
+
+        if (std::isfinite(error) && error < threshold) {
+            mask[i] = true;
+            ++inlier_count;
+            total_error += error;
+        }
+    }
+
+    if (inlier_count == 0) {
+        mean_error = std::numeric_limits<double>::infinity();
+        return false;
+    }
+
+    mean_error = total_error / static_cast<double>(inlier_count);
+    return true;
+}
+
+} // namespace
+
+bool estimate_essential_ransac(
+    const std::vector<Eigen::Vector2d>& points1,
+    const std::vector<Eigen::Vector2d>& points2,
+    RansacResult& result,
+    const RansacConfig& config
+) {
+    result = RansacResult{};
+
+    if (points1.size() != points2.size()
+        || points1.size() < 5
+        || config.max_iterations <= 0
+        || config.sampson_threshold <= 0.0
+        || config.min_inliers < 5
+        || config.min_inliers > points1.size()) {
+        return false;
+    }
+
+    for (std::size_t i = 0; i < points1.size(); ++i) {
+        if (!points1[i].allFinite() || !points2[i].allFinite()) {
+            return false;
+        }
+    }
+
+    std::mt19937 rng(config.random_seed);
+    std::vector<std::size_t> indices(points1.size());
+    std::iota(indices.begin(), indices.end(), 0);
+
+    std::vector<bool> best_mask;
+    std::size_t best_count = 0;
+    double best_error = std::numeric_limits<double>::infinity();
+    Eigen::Matrix3d best_E = Eigen::Matrix3d::Zero();
+
+    for (int iteration = 0; iteration < config.max_iterations; ++iteration) {
+        std::shuffle(indices.begin(), indices.end(), rng);
+
+        std::array<Eigen::Vector2d, 5> sample1;
+        std::array<Eigen::Vector2d, 5> sample2;
+
+        for (int i = 0; i < 5; ++i) {
+            sample1[i] = points1[indices[i]];
+            sample2[i] = points2[indices[i]];
+        }
+
+        const auto candidates = solve_five_point(sample1, sample2);
+
+        for (const Eigen::Matrix3d& candidate : candidates) {
+            if (!candidate.allFinite()) {
+                continue;
+            }
+
+            std::vector<bool> current_mask;
+            std::size_t current_count = 0;
+            double current_error = 0.0;
+
+            if (!score_model(
+                candidate,
+                points1,
+                points2,
+                config.sampson_threshold,
+                current_mask,
+                current_count,
+                current_error
+            )) {
+                continue;
+            }
+
+            const bool better_model =
+                current_count > best_count
+                || (current_count == best_count
+                    && current_error < best_error);
+
+            if (better_model) {
+                best_count = current_count;
+                best_error = current_error;
+                best_mask = std::move(current_mask);
+                best_E = candidate;
+            }
+        }
+
+        result.iterations = iteration + 1;
+    }
+
+    if (best_count < config.min_inliers) {
+        return false;
+    }
+
+    result.success = true;
+    result.essential_matrix = best_E;
+    result.inlier_mask = std::move(best_mask);
+    result.inlier_count = best_count;
+    result.mean_sampson_error = best_error;
+
+    return true;
+}
+
+} // namespace vo
