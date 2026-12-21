@@ -1,52 +1,53 @@
-#include <iostream>
-#include <filesystem>
-#include <opencv2/opencv.hpp>
-
 #include "dataset/kitti_loader.hpp"
-
-namespace fs = std::filesystem;
+#include "test_utils.hpp"
+#include <iostream>
 
 int main()
 {
-    const fs::path dataset_path = "data/kitti/sequences/00/image_0";
-
-    if (!fs::exists(dataset_path) || !fs::is_directory(dataset_path))
+    try
     {
-        std::cerr << "Dataset directory not found: " << dataset_path << "\n";
+        test::TemporaryDirectory temp;
+        test::require(cv::imwrite((temp.path / "000001.png").string(),
+                                  cv::Mat(8, 12, CV_8UC1, cv::Scalar(90))),
+                      "Could not write image");
+        test::require(cv::imwrite((temp.path / "000000.png").string(),
+                                  cv::Mat(8, 12, CV_8UC1, cv::Scalar(30))),
+                      "Could not write image");
+        test::write_text(temp.path / "notes.txt", "ignored");
+        auto paths = dataset::scan_image_directory(temp.path);
+        test::require(paths.size() == 2 && paths[0].filename() == "000000.png",
+                      "Incorrect image filtering or order");
+        dataset::ImageSequence sequence(paths);
+        cv::Mat frame;
+        test::require(sequence.get_frame_count() == 2 && sequence.has_next_frame(),
+                      "Incorrect initial stream state");
+        test::require(sequence.get_frame_by_index(1, frame) && frame.at<unsigned char>(0, 0) == 90,
+                      "Incorrect indexed frame");
+        test::require(sequence.get_next_frame(frame) && frame.type() == CV_8UC1 && frame.rows == 8
+                          && frame.cols == 12 && frame.at<unsigned char>(0, 0) == 30,
+                      "Incorrect first frame");
+        test::require(sequence.get_next_frame(frame) && frame.at<unsigned char>(0, 0) == 90,
+                      "Incorrect second frame");
+        test::require(!sequence.has_next_frame() && !sequence.get_next_frame(frame)
+                          && frame.empty(),
+                      "Incorrect end of stream");
+        sequence.reset_stream();
+        test::require(sequence.get_next_frame(frame) && frame.at<unsigned char>(0, 0) == 30,
+                      "Reset failed");
+        test::require(!sequence.get_frame_by_index(2, frame) && frame.empty(),
+                      "Invalid index accepted");
+        test::write_text(temp.path / "broken.png", "not an image");
+        dataset::ImageSequence broken({temp.path / "broken.png", paths[0]});
+        test::require(!broken.get_next_frame(frame) && frame.empty(), "Corrupt image accepted");
+        test::require(broken.get_next_frame(frame), "Stream did not advance after corrupt image");
+        test::require_failure([&] { dataset::scan_image_directory(temp.path / "missing"); },
+                              "Missing directory accepted");
+        std::cout << "Image loader tests passed\n";
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << error.what() << '\n';
         return 1;
     }
-
-    std::vector<fs::path> image_paths = dataset::scan_image_directory(dataset_path);
-
-    if (image_paths.empty())
-    {
-        std::cerr << "No valid images found in directory: " << dataset_path << "\n";
-        return 1;
-    }
-
-    std::cout << "Loaded " << image_paths.size() << " frames from " << dataset_path << "\n";
-
-    dataset::ImageSequence sequence(std::move(image_paths));
-    cv::Mat current_frame;
-
-    while (sequence.has_next_frame())
-    {
-        if (!sequence.get_next_frame(current_frame))
-        {
-            std::cerr << "Failed to read frame, skipping.\n";
-            continue;
-        }
-
-        cv::imshow("KITTI Stream Verification", current_frame);
-
-        int key_pressed = cv::waitKey(15);
-        if (key_pressed == 27)
-        {
-            std::cout << "Playback terminated by user.\n";
-            break;
-        }
-    }
-
-    cv::destroyAllWindows();
     return 0;
 }

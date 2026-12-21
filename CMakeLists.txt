@@ -72,14 +72,11 @@ target_link_libraries(test_pose_recovery PRIVATE vo_lib)
 
 include(CTest)
 if(BUILD_TESTING)
+    add_test(NAME test_kitti_loader COMMAND test_kitti_loader)
     add_test(NAME test_calibration COMMAND test_calibration)
     add_test(NAME test_pose COMMAND test_pose)
     add_test(NAME test_kitti_dataset COMMAND test_kitti_dataset)
     add_test(NAME test_five_point_solver COMMAND test_five_point_solver)
     add_test(NAME test_essential_ransac COMMAND test_essential_ransac)
-    set_tests_properties(
-        test_calibration test_pose test_kitti_dataset
-        PROPERTIES WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
-    )
     add_test(NAME test_pose_recovery COMMAND test_pose_recovery)
 endif()

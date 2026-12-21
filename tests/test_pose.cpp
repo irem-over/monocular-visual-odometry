@@ -1,28 +1,36 @@
-#include <iostream>
-#include <iomanip>
-#include <string>
-#include <exception>
-
 #include "dataset/pose.hpp"
+#include "test_utils.hpp"
+#include <iostream>
 
 int main()
 {
     try
     {
-        const std::string pose_file_path = "data/kitti/poses/00.txt";
-        dataset::PoseList poses = dataset::load_ground_truth_poses(pose_file_path);
-
-        std::cout << std::fixed << std::setprecision(2);
-        std::cout << "Successfully loaded poses. Total count: " << poses.size() << "\n\n";
-
-        std::cout << "Initial Pose (Frame 0):\n" << poses.front() << "\n\n";
-        std::cout << "Final Pose (Frame " << poses.size() - 1 << "):\n" << poses.back() << "\n";
+        test::TemporaryDirectory temp;
+        const auto file = temp.path / "poses.txt";
+        test::write_text(file, "1 0 0 0 0 1 0 0 0 0 1 0\n\n0 -1 0 2 1 0 0 3 0 0 1 4\n");
+        const auto poses = dataset::load_ground_truth_poses(file.string());
+        test::require(poses.size() == 2, "Incorrect pose count");
+        test::require(poses[0].isApprox(Eigen::Matrix4d::Identity()), "Incorrect first pose");
+        Eigen::Matrix4d expected;
+        expected << 0, -1, 0, 2, 1, 0, 0, 3, 0, 0, 1, 4, 0, 0, 0, 1;
+        test::require(poses[1].isApprox(expected), "Incorrect second pose");
+        for (const auto* invalid :
+             {"", "1 0 0\n", "1 0 0 0 0 1 0 0 0 0 1 0 extra\n", "nan 0 0 0 0 1 0 0 0 0 1 0\n"})
+        {
+            test::write_text(file, invalid);
+            test::require_failure([&] { dataset::load_ground_truth_poses(file.string()); },
+                                  "Invalid pose file accepted");
+        }
+        test::require_failure(
+            [&] { dataset::load_ground_truth_poses((temp.path / "missing").string()); },
+            "Missing file accepted");
+        std::cout << "Pose tests passed\n";
     }
-    catch (const std::exception& exception)
+    catch (const std::exception& error)
     {
-        std::cerr << "Error during pose test: " << exception.what() << "\n";
+        std::cerr << error.what() << '\n';
         return 1;
     }
-
     return 0;
 }

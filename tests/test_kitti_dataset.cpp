@@ -1,48 +1,48 @@
-#include <iostream>
-#include <iomanip>
-#include <exception>
-#include <opencv2/opencv.hpp>
-
 #include "dataset/kitti_dataset.hpp"
+#include "test_utils.hpp"
+#include <iostream>
 
 int main()
 {
     try
     {
-        const std::string base_path = "data/kitti";
-        const std::string sequence_id = "00";
-
-        dataset::KittiDataset dataset(base_path, sequence_id);
-
-        std::cout << std::fixed << std::setprecision(2);
-        std::cout << "KittiDataset loaded successfully for sequence: " << sequence_id << "\n";
-        std::cout << "Total frames: " << dataset.get_total_frames() << "\n";
-
-        const dataset::CameraCalibration& calibration = dataset.get_calibration();
-        std::cout << "Camera fx: " << calibration.fx << ", fy: " << calibration.fy << "\n";
-        std::cout << "Camera cx: " << calibration.cx << ", cy: " << calibration.cy << "\n\n";
-
-        const dataset::PoseList& poses = dataset.get_ground_truth_poses();
-        std::cout << "Initial ground truth translation (x, y, z): " << poses.front()(0, 3) << ", "
-                  << poses.front()(1, 3) << ", " << poses.front()(2, 3) << "\n";
-
-        cv::Mat first_frame;
-        if (dataset.get_image_sequence().get_next_frame(first_frame))
+        test::TemporaryDirectory temp;
+        const auto sequence = temp.path / "sequences/00";
+        const auto images = sequence / "image_0";
+        const auto poses = temp.path / "poses/00.txt";
+        test::fs::create_directories(images);
+        test::fs::create_directories(poses.parent_path());
+        test::write_text(sequence / "calib.txt", "P0: 700 0 320 0 0 710 240 0 0 0 1 0\n");
+        const std::string pose = "1 0 0 0 0 1 0 0 0 0 1 0\n";
+        test::write_text(poses, pose + pose);
+        for (const auto* name : {"000000.png", "000001.png"})
         {
-            std::cout << "First frame read successfully. Dimensions: " << first_frame.cols << "x"
-                      << first_frame.rows << "\n";
+            test::require(
+                cv::imwrite((images / name).string(), cv::Mat(8, 12, CV_8UC1, cv::Scalar(30))),
+                "Could not write image");
         }
-        else
-        {
-            std::cerr << "Failed to read the first frame from dataset stream.\n";
-            return 1;
-        }
+        dataset::KittiDataset data(temp.path);
+        test::require(data.get_total_frames() == 2 && data.get_ground_truth_poses().size() == 2
+                          && data.get_image_sequence().get_frame_count() == 2,
+                      "Incorrect dataset counts");
+        test::require(data.get_calibration().fx == 700, "Incorrect calibration");
+        cv::Mat frame;
+        test::require(data.get_image_sequence().get_next_frame(frame) && frame.type() == CV_8UC1,
+                      "Could not read dataset frame");
+        test::write_text(poses, pose);
+        test::require_failure([&] { dataset::KittiDataset invalid(temp.path); },
+                              "Frame count mismatch accepted");
+        test::fs::remove(poses);
+        test::require_failure([&] { dataset::KittiDataset invalid(temp.path); },
+                              "Missing poses accepted");
+        test::require_failure([&] { dataset::KittiDataset invalid(temp.path, "99"); },
+                              "Missing sequence accepted");
+        std::cout << "KITTI dataset tests passed\n";
     }
-    catch (const std::exception& exception)
+    catch (const std::exception& error)
     {
-        std::cerr << "Error during KittiDataset verification: " << exception.what() << "\n";
+        std::cerr << error.what() << '\n';
         return 1;
     }
-
     return 0;
 }

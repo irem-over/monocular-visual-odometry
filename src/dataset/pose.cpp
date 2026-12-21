@@ -48,6 +48,7 @@ PoseList load_ground_truth_poses(const std::string& file_path)
                                      + std::to_string(line_number));
         }
 
+        // KITTI stores the first three rows of each homogeneous pose, row-major.
         Eigen::Matrix4d pose = Eigen::Matrix4d::Identity();
         for (int row = 0; row < 3; ++row)
         {

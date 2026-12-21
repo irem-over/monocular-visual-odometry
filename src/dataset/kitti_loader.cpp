@@ -3,12 +3,13 @@
 #include <algorithm>
 #include <cctype>
 #include <utility>
+#include <stdexcept>
 
 namespace dataset
 {
 std::vector<fs::path> scan_image_directory(const fs::path& directory_path)
 {
-    if (!fs::exists(directory_path) || !fs::is_directory(directory_path))
+    if (!fs::is_directory(directory_path))
     {
         throw std::runtime_error("Image path is not a directory: " + directory_path.string());
     }
@@ -38,7 +39,7 @@ std::vector<fs::path> scan_image_directory(const fs::path& directory_path)
 }
 
 ImageSequence::ImageSequence(std::vector<fs::path> image_paths)
-    : image_paths_(std::move(image_paths)), next_index_(0)
+    : image_paths_(std::move(image_paths))
 {
 }
 
@@ -54,17 +55,14 @@ std::size_t ImageSequence::get_frame_count() const
 
 bool ImageSequence::get_next_frame(cv::Mat& output_image)
 {
-    output_image.release();
-
     if (!has_next_frame())
     {
+        output_image.release();
         return false;
     }
 
-    output_image = cv::imread(image_paths_[next_index_].string(), cv::IMREAD_GRAYSCALE);
-    ++next_index_;
-
-    return !output_image.empty();
+    // Advance even if decoding fails; the caller decides whether to stop.
+    return get_frame_by_index(next_index_++, output_image);
 }
 
 bool ImageSequence::get_frame_by_index(std::size_t frame_index, cv::Mat& output_image) const

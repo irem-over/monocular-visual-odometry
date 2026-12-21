@@ -65,6 +65,7 @@ CameraCalibration load_camera_calibration(const std::string& file_path,
             throw std::runtime_error("Invalid focal length in calibration file: " + file_path);
         }
 
+        // KITTI P0 is a rectified 3x4 projection matrix; extract its intrinsics.
         calibration.intrinsic_matrix << calibration.fx, 0.0, calibration.cx, 0.0, calibration.fy,
             calibration.cy, 0.0, 0.0, 1.0;
         return calibration;

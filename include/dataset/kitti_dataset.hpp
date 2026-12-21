@@ -27,8 +27,6 @@ class KittiDataset
     std::size_t get_total_frames() const;
 
   private:
-    fs::path base_directory_;
-    std::string sequence_id_;
     CameraCalibration calibration_;
     PoseList ground_truth_poses_;
     std::unique_ptr<ImageSequence> image_sequence_;
