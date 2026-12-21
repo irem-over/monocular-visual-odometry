@@ -93,13 +93,24 @@ Polynomial make_linear_polynomial(double x_coeff, double y_coeff, double z_coeff
     Polynomial p;
 
     if (x_coeff != 0.0)
+    {
         p.terms[{1, 0, 0}] = x_coeff;
+    }
+
     if (y_coeff != 0.0)
+    {
         p.terms[{0, 1, 0}] = y_coeff;
+    }
+
     if (z_coeff != 0.0)
+    {
         p.terms[{0, 0, 1}] = z_coeff;
+    }
+
     if (constant != 0.0)
+    {
         p.terms[{0, 0, 0}] = constant;
+    }
 
     return p;
 }
@@ -226,6 +237,7 @@ bool compute_nullspace(const std::array<Eigen::Vector2d, 5>& points1,
                        const std::array<Eigen::Vector2d, 5>& points2,
                        Eigen::Matrix<double, 9, 4>& nullspace_basis)
 {
+    // Each row encodes p2^T E p1 = 0 with E flattened in row-major order.
     Eigen::Matrix<double, 5, 9> A;
 
     for (int i = 0; i < 5; i++)
@@ -267,6 +279,7 @@ bool compute_nullspace(const std::array<Eigen::Vector2d, 5>& points1,
         return false;
     }
 
+    // Rank 5 leaves four nullspace directions among the nine unknowns.
     nullspace_basis = svd.matrixV().rightCols<4>();
     return true;
 }
@@ -288,10 +301,20 @@ void nullspace_to_essential_matrices(const Eigen::Matrix<double, 9, 4>& nullspac
 
 MonomialBasis make_monomial_basis()
 {
-    // Son on eleman bölüm tabanını oluşturur.
-    return {{{3, 0, 0}, {2, 1, 0}, {1, 2, 0}, {0, 3, 0}, {2, 0, 1}, {1, 1, 1}, {0, 2, 1},
-             {1, 0, 2}, {0, 1, 2}, {0, 0, 3}, {2, 0, 0}, {1, 1, 0}, {0, 2, 0}, {1, 0, 1},
-             {0, 1, 1}, {0, 0, 2}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}, {0, 0, 0}}};
+    // The first 10 monomials are eliminated if the cubic block is invertible.
+    // The remaining 10 form the quotient basis in this elimination scheme.
+    // clang-format off
+    return {{
+        {3, 0, 0}, {2, 1, 0}, {1, 2, 0}, {0, 3, 0},
+        {2, 0, 1}, {1, 1, 1}, {0, 2, 1},
+        {1, 0, 2}, {0, 1, 2}, {0, 0, 3},
+
+        {2, 0, 0}, {1, 1, 0}, {0, 2, 0},
+        {1, 0, 1}, {0, 1, 1}, {0, 0, 2},
+        {1, 0, 0}, {0, 1, 0}, {0, 0, 1},
+        {0, 0, 0}
+    }};
+    // clang-format on
 }
 
 Eigen::Matrix<double, 10, 20> build_constraint_matrix(const std::array<Polynomial, 10>& constraints)
@@ -318,7 +341,7 @@ Eigen::Matrix<double, 10, 20> build_constraint_matrix(const std::array<Polynomia
     return matrix;
 }
 
-bool gauss_jordan_elimination(Eigen::Matrix<double, 10, 20>& matrix, double tolerance)
+bool gauss_jordan_elimination(Eigen::Matrix<double, 10, 20>& matrix, double pivot_tolerance)
 {
     constexpr int pivot_count = 10;
     const double scale = matrix.leftCols<10>().cwiseAbs().maxCoeff();
@@ -328,7 +351,7 @@ bool gauss_jordan_elimination(Eigen::Matrix<double, 10, 20>& matrix, double tole
         return false;
     }
 
-    const double threshold = tolerance * scale;
+    const double threshold = pivot_tolerance * scale;
 
     for (int pivot_col = 0; pivot_col < pivot_count; pivot_col++)
     {
@@ -387,6 +410,10 @@ build_action_matrix_x(const Eigen::Matrix<double, 10, 20>& reduced_matrix)
 
     const Matrix10d B = reduced_matrix.rightCols<10>();
     Matrix10d action = Matrix10d::Zero();
+    // For q = [x^2, xy, y^2, xz, yz, z^2, x, y, z, 1]^T,
+    // the reduced equations give cubic monomials = -B * q.
+    // The first six entries of x*q are x^3, x^2*y, x*y^2, x^2*z, x*y*z, x*z^2.
+    // Their indices follow the cubic order in make_monomial_basis().
     const int reduction_rows[6] = {0, 1, 2, 4, 5, 7};
 
     for (int row = 0; row < 6; row++)
@@ -394,6 +421,8 @@ build_action_matrix_x(const Eigen::Matrix<double, 10, 20>& reduced_matrix)
         action.row(row) = -B.row(reduction_rows[row]);
     }
 
+    // The last four products are already in q: x^2, xy, xz, x.
+    // Thus action * q = x * q at a polynomial root.
     action(6, 0) = 1.0;
     action(7, 1) = 1.0;
     action(8, 3) = 1.0;
@@ -406,26 +435,26 @@ std::vector<Eigen::Matrix3d> solve_five_point(const std::array<Eigen::Vector2d, 
                                               const std::array<Eigen::Vector2d, 5>& points2,
                                               double tolerance)
 {
-    Eigen::Matrix<double, 9, 4> nullspace;
+    Eigen::Matrix<double, 9, 4> nullspace_basis;
 
-    if (!compute_nullspace(points1, points2, nullspace))
+    if (!compute_nullspace(points1, points2, nullspace_basis))
     {
         return {};
     }
 
-    std::array<Eigen::Matrix3d, 4> basis;
-    nullspace_to_essential_matrices(nullspace, basis);
+    std::array<Eigen::Matrix3d, 4> essential_basis;
+    nullspace_to_essential_matrices(nullspace_basis, essential_basis);
 
-    const PolynomialMatrix3 E_poly = make_polynomial_matrix(basis);
+    const PolynomialMatrix3 E_poly = make_polynomial_matrix(essential_basis);
     const auto constraints = build_five_point_constraints(E_poly);
-    auto coefficients = build_constraint_matrix(constraints);
+    auto constraint_matrix = build_constraint_matrix(constraints);
 
-    if (!gauss_jordan_elimination(coefficients, 1e-12))
+    if (!gauss_jordan_elimination(constraint_matrix, 1e-12))
     {
         return {};
     }
 
-    const Eigen::Matrix<double, 10, 10> action = build_action_matrix_x(coefficients);
+    const Eigen::Matrix<double, 10, 10> action = build_action_matrix_x(constraint_matrix);
 
     Eigen::EigenSolver<Eigen::Matrix<double, 10, 10>> eigensolver(action, true);
 
@@ -447,15 +476,17 @@ std::vector<Eigen::Matrix3d> solve_five_point(const std::array<Eigen::Vector2d, 
             continue;
         }
 
-        const auto v = eigenvectors.col(i);
+        // The eigenvalue gives x; normalize the eigenvector by its constant entry
+        // to recover y and z from quotient-basis indices 7 and 8.
+        const auto eigenvector = eigenvectors.col(i);
 
-        if (std::abs(v(9)) < tolerance)
+        if (std::abs(eigenvector(9)) < tolerance)
         {
             continue;
         }
 
-        const std::complex<double> y_complex = v(7) / v(9);
-        const std::complex<double> z_complex = v(8) / v(9);
+        const std::complex<double> y_complex = eigenvector(7) / eigenvector(9);
+        const std::complex<double> z_complex = eigenvector(8) / eigenvector(9);
 
         if (std::abs(y_complex.imag()) > tolerance * (1.0 + std::abs(y_complex.real()))
             || std::abs(z_complex.imag()) > tolerance * (1.0 + std::abs(z_complex.real())))
@@ -466,7 +497,8 @@ std::vector<Eigen::Matrix3d> solve_five_point(const std::array<Eigen::Vector2d, 
         const double x = x_complex.real();
         const double y = y_complex.real();
         const double z = z_complex.real();
-        Eigen::Matrix3d E = x * basis[0] + y * basis[1] + z * basis[2] + basis[3];
+        Eigen::Matrix3d E = x * essential_basis[0] + y * essential_basis[1] + z * essential_basis[2]
+                            + essential_basis[3];
         const double norm = E.norm();
 
         if (!std::isfinite(norm) || norm < tolerance)
@@ -484,6 +516,7 @@ std::vector<Eigen::Matrix3d> solve_five_point(const std::array<Eigen::Vector2d, 
                 std::max(max_residual, std::abs(evaluate_polynomial(constraint, x, y, z)));
         }
 
+        // Heuristic residual threshold scaled with the size of the cubic variables.
         const double residual_limit =
             1e-6 * (1.0 + std::pow(1.0 + std::abs(x) + std::abs(y) + std::abs(z), 3));
 
@@ -492,6 +525,8 @@ std::vector<Eigen::Matrix3d> solve_five_point(const std::array<Eigen::Vector2d, 
             continue;
         }
 
+        // Unit Frobenius norm makes the absolute inner product sign-invariant:
+        // E and -E represent the same epipolar geometry.
         bool duplicate = false;
 
         for (const auto& existing : solutions)
