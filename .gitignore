@@ -22,3 +22,12 @@ __pycache__/
 /results/*.txt
 /results/refactor_validation/
 /results/final_validation/
+
+cat >> .gitignore <<'EOF'
+
+# Week 12 generated evaluation outputs
+/results/week12/**/*.txt
+/results/week12/**/*.png
+!/results/week12/**/*trajectories.png
+!/results/week12/**/*stats.png
+EOF
