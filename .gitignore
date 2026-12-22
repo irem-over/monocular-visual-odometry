@@ -7,10 +7,18 @@ lib/
 .DS_Store
 .vscode/
 .idea/
+*.save
 
 # Datasets
 data/
 *.zip
 *.tar.gz
 
+# Python evaluation environment
 evo312/
+__pycache__/
+
+# Local trajectory outputs (existing tracked results remain tracked)
+/results/*.txt
+/results/refactor_validation/
+/results/final_validation/
