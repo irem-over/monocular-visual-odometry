@@ -70,6 +70,12 @@ add_executable(test_pose_recovery
 )
 target_link_libraries(test_pose_recovery PRIVATE vo_lib)
 
+add_executable(test_feature_tracking tests/test_feature_tracking.cpp)
+target_link_libraries(test_feature_tracking PRIVATE vo_lib)
+
+add_executable(test_pose_chaining tests/test_pose_chaining.cpp)
+target_link_libraries(test_pose_chaining PRIVATE vo_lib)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME test_kitti_loader COMMAND test_kitti_loader)
@@ -79,4 +85,6 @@ if(BUILD_TESTING)
     add_test(NAME test_five_point_solver COMMAND test_five_point_solver)
     add_test(NAME test_essential_ransac COMMAND test_essential_ransac)
     add_test(NAME test_pose_recovery COMMAND test_pose_recovery)
+    add_test(NAME test_feature_tracking COMMAND test_feature_tracking)
+    add_test(NAME test_pose_chaining COMMAND test_pose_chaining)
 endif()

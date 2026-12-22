@@ -16,6 +16,40 @@ void require(bool condition, const char* message)
     if (!condition)
         throw std::runtime_error(message);
 }
+void check_geometry(const Eigen::Matrix3d& R, const Eigen::Vector3d& t,
+                    const std::array<Eigen::Vector3d, 5>& points)
+{
+    std::array<Eigen::Vector2d, 5> first, second;
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const Eigen::Vector3d transformed = R * points[i] + t;
+        require(points[i].z() > 0 && transformed.z() > 0, "Invalid synthetic scene.");
+        first[i] = points[i].head<2>() / points[i].z();
+        second[i] = transformed.head<2>() / transformed.z();
+    }
+    Eigen::Matrix3d skew;
+    skew << 0, -t.z(), t.y(), t.z(), 0, -t.x(), -t.y(), t.x(), 0;
+    const Eigen::Matrix3d expected = (skew * R).normalized();
+    const auto candidates = vo::solve_five_point(first, second);
+    require(!candidates.empty() && candidates.size() <= 10, "Invalid candidate count.");
+    double best = 0.0;
+    for (const auto& E : candidates)
+    {
+        require(E.allFinite() && E.norm() > 0, "Invalid essential matrix.");
+        const Eigen::Matrix3d N = E.normalized();
+        require(std::abs(N.determinant()) < 1e-6, "Determinant constraint failed.");
+        const Eigen::Matrix3d gram = N * N.transpose();
+        require((2.0 * gram * N - gram.trace() * N).norm() < 1e-6, "Demazure constraint failed.");
+        for (std::size_t i = 0; i < points.size(); ++i)
+        {
+            require(std::abs(second[i].homogeneous().dot(N * first[i].homogeneous())) < 1e-6,
+                    "Epipolar constraint failed.");
+        }
+        best = std::max(best, std::abs((N.array() * expected.array()).sum()));
+    }
+    std::cout << "Synthetic geometry similarity: " << best << '\n';
+    require(best > 1.0 - 1e-4, "Ground-truth essential matrix not recovered.");
+}
 }
 
 int main()
@@ -202,26 +236,6 @@ int main()
         require(vo::gauss_jordan_elimination(eliminated_matrix),
                 "Gauss-Jordan elimination failed on the constraint matrix.");
 
-        std::cout << "\n--- Reduced 10x20 coefficient matrix ---\n";
-
-        for (int row : {0, 1, 2, 4, 5, 7})
-        {
-            std::cout << "Row " << row << ":\n";
-
-            for (int col = 0; col < 20; ++col)
-            {
-                const double value = eliminated_matrix(row, col);
-
-                if (std::abs(value) > 1e-10)
-                {
-                    const auto& e = monomials[col];
-
-                    std::cout << "  col " << col << " | x^" << e[0] << " y^" << e[1] << " z^"
-                              << e[2] << " = " << value << '\n';
-                }
-            }
-        }
-
         require(
             (eliminated_matrix.leftCols<10>() - Eigen::Matrix<double, 10, 10>::Identity()).norm()
                 < 1e-9,
@@ -311,6 +325,19 @@ int main()
         }
         require(best_opencv_similarity > 1.0 - 1e-3,
                 "Custom solver candidates do not match OpenCV's five-point result.");
+
+        // Additional non-degenerate camera motions and depth distributions.
+        check_geometry(Eigen::Matrix3d::Identity(), Eigen::Vector3d(0.4, 0.1, 0.05), world_points);
+        check_geometry(Eigen::AngleAxisd(-0.18, Eigen::Vector3d::UnitY()).toRotationMatrix(),
+                       Eigen::Vector3d(-0.15, 0.2, 0.35), world_points);
+        const std::array<Eigen::Vector3d, 5> other_scene = {{{-1.2, 0.4, 3.2},
+                                                             {0.5, -0.8, 4.1},
+                                                             {1.1, 0.7, 8.2},
+                                                             {-0.4, -0.6, 5.6},
+                                                             {0.2, 1.0, 6.4}}};
+        check_geometry(R, Eigen::Vector3d(0.04, -0.02, 0.03), other_scene);
+        require(vo::solve_five_point(degenerate1, degenerate2).empty(),
+                "Degenerate input returned essential matrices.");
 
         std::cout << "Custom solver candidates: " << custom_candidates.size() << '\n';
         std::cout << "OpenCV comparison passed.\n";
