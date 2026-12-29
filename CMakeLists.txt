@@ -35,6 +35,7 @@ add_library(vo_lib
     src/vo/custom_vo.cpp
     src/vo/shared_vo.cpp
     src/vo/local_scale.cpp
+    src/vo/frame_metrics.cpp
 )
 
 target_link_libraries(vo_lib PUBLIC dataset_lib)
@@ -87,6 +88,9 @@ target_link_libraries(test_shared_vo PRIVATE vo_lib)
 add_executable(test_local_scale tests/test_local_scale.cpp)
 target_link_libraries(test_local_scale PRIVATE vo_lib)
 
+add_executable(test_frame_metrics tests/test_frame_metrics.cpp)
+target_link_libraries(test_frame_metrics PRIVATE vo_lib)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME test_kitti_loader COMMAND test_kitti_loader)
@@ -100,4 +104,5 @@ if(BUILD_TESTING)
     add_test(NAME test_pose_chaining COMMAND test_pose_chaining)
     add_test(NAME test_shared_vo COMMAND test_shared_vo)
     add_test(NAME test_local_scale COMMAND test_local_scale)
+    add_test(NAME test_frame_metrics COMMAND test_frame_metrics)
 endif()

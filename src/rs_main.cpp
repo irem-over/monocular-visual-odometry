@@ -1,9 +1,11 @@
 #include "vo/baseline_vo.hpp"
 #include "vo/shared_vo.hpp"
+#include "vo/frame_metrics.hpp"
 #include "vo/vo_utils.hpp"
 
 #include <algorithm>
 #include <charconv>
+#include <chrono>
 #include <cmath>
 #include <exception>
 #include <filesystem>
@@ -11,6 +13,8 @@
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <locale>
+#include <opencv2/core/version.hpp>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -162,17 +166,24 @@ Options parse_options(int argc, char* argv[])
     return options;
 }
 
-struct FrameStatus
+template <typename Action>
+double measure_ms(Action&& action)
 {
-    std::size_t frame;
-    std::size_t reference_frame;
-    bool pose_valid;
-    bool scale_valid;
-    bool applied;
-    double scale;
-    std::size_t scale_inliers;
-    double mean_reprojection_error_pixels;
-    std::size_t landmarks;
+    const auto start = std::chrono::steady_clock::now();
+    action();
+    return std::chrono::duration<double, std::milli>(
+               std::chrono::steady_clock::now() - start).count();
+}
+
+struct SolverMeasurement
+{
+    vo::RelativePose pose;
+    vo::ScaleUpdate scale;
+    bool scale_valid = false;
+    bool applied = false;
+    double pose_ms = 0.0;
+    double scale_ms = 0.0;
+    double update_ms = 0.0;
 };
 
 struct Trajectory
@@ -181,7 +192,7 @@ struct Trajectory
     Eigen::Vector3d translation = Eigen::Vector3d::Zero();
     std::vector<Eigen::Matrix4d> poses{Eigen::Matrix4d::Identity()};
     vo::LandmarkMap landmarks;
-    std::vector<FrameStatus> statuses;
+    std::vector<vo::FrameMetrics> metrics;
     std::size_t successful_pairs = 0;
     std::size_t valid_scale_proposals = 0;
     std::size_t transferred_scales = 0;
@@ -224,8 +235,8 @@ struct Trajectory
         poses.push_back(vo::detail::make_pose_matrix(rotation, translation));
     }
 
-    void append_local(std::size_t frame, std::size_t reference_frame, const vo::RelativePose& pose,
-                      bool scale_valid, bool accept, vo::ScaleUpdate&& update)
+    void append_local(const vo::RelativePose& pose, bool scale_valid, bool accept,
+                      vo::ScaleUpdate& update)
     {
         if (scale_valid)
         {
@@ -243,9 +254,6 @@ struct Trajectory
             }
             landmarks = std::move(update.landmarks);
         }
-        statuses.push_back({frame, reference_frame, pose.success, scale_valid, accept,
-                            update.scale, update.inlier_count,
-                            update.mean_reprojection_error_pixels, landmarks.size()});
     }
 
     void save(const std::filesystem::path& path, bool use_local_scale) const
@@ -256,40 +264,19 @@ struct Trajectory
         }
         std::cout << path << " | Successful pairs: " << successful_pairs << '/' << poses.size() - 1
                   << " | Saved poses: " << poses.size() << '\n';
+        auto metrics_path = path;
+        metrics_path.replace_filename(path.stem().string() + "_metrics.csv");
+        vo::save_frame_metrics(metrics_path, metrics);
+        std::cout << "  Frame metrics: " << metrics_path << '\n';
         if (!use_local_scale)
         {
             return;
-        }
-        auto status_path = path;
-        status_path.replace_filename(path.stem().string() + "_status.csv");
-        std::ofstream output(status_path);
-        output << "frame,reference_frame,pose_valid,scale_valid,applied,scale,scale_inliers,"
-                  "mean_reprojection_error_px,local_landmarks\n";
-        output << std::setprecision(12);
-        for (const auto& status : statuses)
-        {
-            output << status.frame << ',' << status.reference_frame << ',' << status.pose_valid
-                   << ',' << status.scale_valid << ',' << status.applied << ',';
-            if (status.scale_valid)
-            {
-                output << status.scale << ',' << status.scale_inliers << ','
-                       << status.mean_reprojection_error_pixels;
-            }
-            else
-            {
-                output << ",,";
-            }
-            output << ',' << status.landmarks << '\n';
-        }
-        if (!output)
-        {
-            throw std::runtime_error("Failed to save frame status: " + status_path.string());
         }
         std::cout << "  Valid scale proposals: " << valid_scale_proposals
                   << " | Scale initialized: " << (successful_pairs > 0 ? "yes" : "no")
                   << " | Transferred scales: " << transferred_scales
                   << " | Local landmarks: " << landmarks.size() << '\n';
-        if (!statuses.empty() && successful_pairs == 0)
+        if (!metrics.empty() && successful_pairs == 0)
         {
             std::cerr << "Warning: no valid scale initialization for " << path << '\n';
         }
@@ -300,6 +287,92 @@ struct Trajectory
         }
     }
 };
+
+void save_run_config(const Options& options, std::size_t frames, const Eigen::Matrix3d& K)
+{
+    const auto path = options.output_dir / "run_config.txt";
+    std::ofstream out(path);
+    out.imbue(std::locale::classic());
+    out << std::setprecision(17);
+    const auto& config = options.config;
+    out << "dataset=kitti\n"
+        << "root=" << std::filesystem::absolute(options.root).lexically_normal().string() << '\n'
+        << "sequence=" << options.sequence << '\n'
+        << "version=" << options.version << '\n'
+        << "scale_mode=" << options.scale_mode << '\n'
+        << "requested_frames=" << config.max_frames << '\n'
+        << "actual_frames=" << frames << '\n'
+        << "fast_threshold=" << config.tracking.fast_threshold << '\n'
+        << "min_tracks=" << config.tracking.min_tracks << '\n'
+        << "max_tracks=" << config.tracking.max_tracks << '\n'
+        << "min_inliers=" << config.ransac.min_inliers << '\n'
+        << "ransac_threshold_px=" << config.threshold_pixels << '\n'
+        << "ransac_iterations=" << config.ransac.max_iterations << '\n'
+        << "confidence=" << config.confidence << '\n'
+        << "seed=" << config.ransac.random_seed << '\n'
+        << "scale_min_points=" << config.scale.min_points << '\n'
+        << "scale_min_parallax_deg=" << config.scale.min_parallax_degrees << '\n'
+        << "scale_max_error_px=" << config.scale.max_reprojection_error_pixels << '\n'
+        << "opencv_version=" << CV_VERSION << '\n'
+        << "opencv_threads=" << cv::getNumThreads() << '\n'
+        << "eigen_version=" << EIGEN_WORLD_VERSION << '.' << EIGEN_MAJOR_VERSION
+        << '.' << EIGEN_MINOR_VERSION << '\n'
+        << "K=";
+    for (int row = 0; row < 3; ++row)
+    {
+        for (int col = 0; col < 3; ++col)
+        {
+            if (row != 0 || col != 0)
+            {
+                out << ',';
+            }
+            out << K(row, col);
+        }
+    }
+    out << '\n';
+    out.close();
+    if (!out)
+    {
+        throw std::runtime_error("Failed to save run configuration: " + path.string());
+    }
+}
+
+void record_metrics(Trajectory& trajectory, const vo::FrameMetrics& common,
+                    const SolverMeasurement& measurement, bool use_local_scale)
+{
+    auto metrics = common;
+    const auto& pose = measurement.pose;
+    metrics.essential_valid = pose.essential.success;
+    metrics.inliers = pose.essential.inlier_count;
+    metrics.positive_depth_count = pose.positive_depth_count;
+    metrics.pose_valid = pose.success;
+    metrics.applied = measurement.applied;
+    if (metrics.inliers > 0 && std::isfinite(pose.essential.mean_sampson_error))
+    {
+        metrics.mean_sampson_error_pixels_squared = pose.essential.mean_sampson_error;
+    }
+    if (use_local_scale)
+    {
+        metrics.scale_valid = measurement.scale_valid;
+        if (measurement.scale_valid)
+        {
+            metrics.scale = measurement.scale.scale;
+            metrics.scale_inliers = measurement.scale.inlier_count;
+            metrics.mean_reprojection_error_pixels =
+                measurement.scale.mean_reprojection_error_pixels;
+        }
+    }
+    else if (measurement.applied)
+    {
+        metrics.scale = 1.0;
+    }
+
+    metrics.local_landmarks = trajectory.landmarks.size();
+    metrics.pose_ms = measurement.pose_ms;
+    metrics.scale_ms = measurement.scale_ms;
+    metrics.update_ms = measurement.update_ms;
+    trajectory.metrics.push_back(metrics);
+}
 
 void run(const Options& options)
 {
@@ -335,64 +408,114 @@ void run(const Options& options)
 
     for (std::size_t frame = 1; frame < frames; ++frame)
     {
-        if (!vo::detail::read_next_gray_frame(sequence, gray))
+        vo::FrameMetrics common;
+        common.frame = frame;
+        common.reference_frame = use_local_scale ? reference_frame : frame - 1;
+        common.load_ms = measure_ms([&]
         {
-            throw std::runtime_error("Cannot read frame " + std::to_string(frame));
-        }
+            if (!vo::detail::read_next_gray_frame(sequence, gray))
+            {
+                throw std::runtime_error("Cannot read frame " + std::to_string(frame));
+            }
+        });
 
         vo::FeatureMatches matches;
-        tracker.advance(gray, matches);
-        if (use_local_scale)
+        common.tracking_ms = measure_ms([&]
         {
-            matches = anchor.match(tracker);
-        }
+            tracker.advance(gray, matches);
+            common.attempted_tracks = matches.attempted_count;
+            common.tracked = matches.size();
+            common.active_tracks = tracker.active_count();
+            if (use_local_scale)
+            {
+                matches = anchor.match(tracker);
+            }
+            common.reference_tracks = matches.attempted_count;
+            common.matched = matches.size();
+        });
         matched += matches.size();
-        vo::RelativePose pose1, pose2;
+
+        SolverMeasurement measurement1, measurement2;
+        const auto estimate = [&](Trajectory& trajectory, vo::SolverVersion version,
+                                  SolverMeasurement& measurement)
+        {
+            measurement.pose_ms = measure_ms([&]
+            {
+                vo::estimate_relative_pose(matches, K, version, options.config, measurement.pose);
+            });
+            if (use_local_scale)
+            {
+                measurement.scale_ms = measure_ms([&]
+                {
+                    measurement.scale_valid = trajectory.propose_scale(
+                        matches, K, measurement.pose, options.config.scale, measurement.scale);
+                });
+            }
+        };
+
+        // Alternate solver order to reduce systematic cache/order effects.
+        if (run_v2 && frame % 2 == 0)
+        {
+            estimate(v2, vo::SolverVersion::V2, measurement2);
+        }
         if (run_v1)
         {
-            vo::estimate_relative_pose(matches, K, vo::SolverVersion::V1, options.config, pose1);
+            estimate(v1, vo::SolverVersion::V1, measurement1);
+        }
+        if (run_v2 && frame % 2 != 0)
+        {
+            estimate(v2, vo::SolverVersion::V2, measurement2);
+        }
+
+        // Synchronized local-scale acceptance preserves identical references.
+        const bool accept_local = (!run_v1 || measurement1.scale_valid)
+                                  && (!run_v2 || measurement2.scale_valid);
+        const auto commit = [&](Trajectory& trajectory, SolverMeasurement& measurement)
+        {
+            measurement.applied = use_local_scale ? accept_local : measurement.pose.success;
+            measurement.update_ms = measure_ms([&]
+            {
+                if (use_local_scale)
+                {
+                    trajectory.append_local(measurement.pose, measurement.scale_valid,
+                                            measurement.applied, measurement.scale);
+                }
+                else
+                {
+                    trajectory.append(measurement.pose, measurement.applied, 1.0);
+                }
+            });
+        };
+        if (run_v1)
+        {
+            commit(v1, measurement1);
         }
         if (run_v2)
         {
-            vo::estimate_relative_pose(matches, K, vo::SolverVersion::V2, options.config, pose2);
+            commit(v2, measurement2);
         }
-        if (use_local_scale)
+        if (use_local_scale && accept_local)
         {
-            vo::ScaleUpdate update1, update2;
-            const bool valid1 =
-                run_v1 && v1.propose_scale(matches, K, pose1, options.config.scale, update1);
-            const bool valid2 =
-                run_v2 && v2.propose_scale(matches, K, pose2, options.config.scale, update2);
-            // Synchronize acceptance in compare mode so both solvers keep the same reference.
-            const bool accept = (!run_v1 || valid1) && (!run_v2 || valid2);
-            if (run_v1)
-            {
-                v1.append_local(frame, reference_frame, pose1, valid1, accept, std::move(update1));
-            }
-            if (run_v2)
-            {
-                v2.append_local(frame, reference_frame, pose2, valid2, accept, std::move(update2));
-            }
-            if (accept)
+            common.anchor_ms = measure_ms([&]
             {
                 anchor.capture(tracker);
                 reference_frame = frame;
-            }
+            });
         }
-        else
+
+        if (run_v1)
         {
-            if (run_v1)
-            {
-                v1.append(pose1, pose1.success, 1.0);
-            }
-            if (run_v2)
-            {
-                v2.append(pose2, pose2.success, 1.0);
-            }
+            record_metrics(v1, common, measurement1, use_local_scale);
         }
-        if (pose1.success && pose2.success)
+        if (run_v2)
         {
-            const auto difference = vo::compare_relative_poses(pose1, pose2);
+            record_metrics(v2, common, measurement2, use_local_scale);
+        }
+
+        if (measurement1.pose.success && measurement2.pose.success)
+        {
+            const auto difference =
+                vo::compare_relative_poses(measurement1.pose, measurement2.pose);
             totals.essential_similarity += difference.essential_similarity;
             totals.rotation_degrees += difference.rotation_degrees;
             totals.translation_degrees += difference.translation_degrees;
@@ -401,6 +524,7 @@ void run(const Options& options)
     }
 
     std::filesystem::create_directories(options.output_dir);
+    save_run_config(options, frames, K);
     if (run_v1)
     {
         v1.save(options.output_dir / "v1.txt", use_local_scale);
