@@ -33,6 +33,7 @@ add_library(vo_lib
     src/vo/pose_recovery.cpp
     src/vo/feature_tracking.cpp
     src/vo/custom_vo.cpp
+    src/vo/shared_vo.cpp
 )
 
 target_link_libraries(vo_lib PUBLIC dataset_lib)
@@ -42,6 +43,9 @@ target_link_libraries(monocular_vo PRIVATE vo_lib)
 
 add_executable(monocular_vo_custom src/custom_main.cpp)
 target_link_libraries(monocular_vo_custom PRIVATE vo_lib)
+
+add_executable(monocular_vo_rs src/rs_main.cpp)
+target_link_libraries(monocular_vo_rs PRIVATE vo_lib)
 
 add_executable(test_kitti_loader tests/test_kitti_loader.cpp)
 target_link_libraries(test_kitti_loader PRIVATE dataset_lib)
@@ -76,6 +80,9 @@ target_link_libraries(test_feature_tracking PRIVATE vo_lib)
 add_executable(test_pose_chaining tests/test_pose_chaining.cpp)
 target_link_libraries(test_pose_chaining PRIVATE vo_lib)
 
+add_executable(test_shared_vo tests/test_shared_vo.cpp)
+target_link_libraries(test_shared_vo PRIVATE vo_lib)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME test_kitti_loader COMMAND test_kitti_loader)
@@ -87,4 +94,5 @@ if(BUILD_TESTING)
     add_test(NAME test_pose_recovery COMMAND test_pose_recovery)
     add_test(NAME test_feature_tracking COMMAND test_feature_tracking)
     add_test(NAME test_pose_chaining COMMAND test_pose_chaining)
+    add_test(NAME test_shared_vo COMMAND test_shared_vo)
 endif()

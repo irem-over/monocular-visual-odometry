@@ -16,7 +16,7 @@ namespace
 {
 
 double sampson_error(const Eigen::Matrix3d& E, const Eigen::Vector2d& point1,
-                     const Eigen::Vector2d& point2)
+                     const Eigen::Vector2d& point2, double min_denominator)
 {
     const Eigen::Vector3d x1(point1.x(), point1.y(), 1.0);
     const Eigen::Vector3d x2(point2.x(), point2.y(), 1.0);
@@ -29,7 +29,7 @@ double sampson_error(const Eigen::Matrix3d& E, const Eigen::Vector2d& point1,
     const double denominator =
         Ex1.x() * Ex1.x() + Ex1.y() * Ex1.y() + Etx2.x() * Etx2.x() + Etx2.y() * Etx2.y();
 
-    if (denominator < 1e-12)
+    if (!(denominator > 0.0) || denominator < min_denominator)
     {
         return std::numeric_limits<double>::infinity();
     }
@@ -39,7 +39,7 @@ double sampson_error(const Eigen::Matrix3d& E, const Eigen::Vector2d& point1,
 
 bool score_model(const Eigen::Matrix3d& E, const std::vector<Eigen::Vector2d>& points1,
                  const std::vector<Eigen::Vector2d>& points2, double threshold,
-                 std::vector<bool>& mask, std::size_t& inlier_count, double& mean_error)
+                 std::vector<bool>& mask, std::size_t& inlier_count, double& mean_error, double min_denominator)
 {
     mask.assign(points1.size(), false);
     inlier_count = 0;
@@ -47,7 +47,7 @@ bool score_model(const Eigen::Matrix3d& E, const std::vector<Eigen::Vector2d>& p
 
     for (std::size_t i = 0; i < points1.size(); ++i)
     {
-        const double error = sampson_error(E, points1[i], points2[i]);
+        const double error = sampson_error(E, points1[i], points2[i], min_denominator);
 
         if (std::isfinite(error) && error < threshold)
         {
@@ -67,24 +67,28 @@ bool score_model(const Eigen::Matrix3d& E, const std::vector<Eigen::Vector2d>& p
     return true;
 }
 
-} // namespace
-
-bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
+bool estimate_essential_ransac_impl(const std::vector<Eigen::Vector2d>& points1,
                                const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
-                               const RansacConfig& config)
+                               const RansacConfig& config,
+                               const std::vector<Eigen::Vector2d>& score_points1,
+                               const std::vector<Eigen::Vector2d>& score_points2,
+                               const Eigen::Matrix3d& transform, double squared_threshold, bool pixel_space)
 {
     result = RansacResult{};
 
     if (points1.size() != points2.size() || points1.size() < 5 || config.max_iterations <= 0
         || !std::isfinite(config.sampson_threshold) || config.sampson_threshold <= 0.0
-        || config.min_inliers < 5 || config.min_inliers > points1.size())
+        || config.min_inliers < 5 || config.min_inliers > points1.size()
+        || score_points1.size() != points1.size() || score_points2.size() != points2.size()
+        || !transform.allFinite() || !std::isfinite(squared_threshold) || squared_threshold <= 0.0)
     {
         return false;
     }
 
     for (std::size_t i = 0; i < points1.size(); ++i)
     {
-        if (!points1[i].allFinite() || !points2[i].allFinite())
+        if (!points1[i].allFinite() || !points2[i].allFinite()
+            || !score_points1[i].allFinite() || !score_points2[i].allFinite())
         {
             return false;
         }
@@ -126,8 +130,18 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
             std::size_t current_count = 0;
             double current_error = 0.0;
 
-            if (!score_model(candidate, points1, points2, config.sampson_threshold, current_mask,
-                             current_count, current_error))
+            Eigen::Matrix3d model = candidate;
+            if (pixel_space)
+            {
+                model = transform.transpose() * candidate * transform;
+                if (model.norm() > 0.0)
+                {
+                    model.normalize();
+                }
+            }
+            if (!model.allFinite() || model.norm() == 0.0
+                || !score_model(model, score_points1, score_points2, squared_threshold,
+                                current_mask, current_count, current_error, pixel_space ? 0.0 : 1e-12))
             {
                 continue;
             }
@@ -161,6 +175,52 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
     result.mean_sampson_error = best_error;
 
     return true;
+}
+
+} // namespace
+
+bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
+                               const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
+                               const RansacConfig& config)
+{
+    return estimate_essential_ransac_impl(points1, points2, result, config, points1, points2,
+                                          Eigen::Matrix3d::Identity(), config.sampson_threshold, false);
+}
+
+bool score_essential_pixels(const Eigen::Matrix3d& E,
+                            const std::vector<Eigen::Vector2d>& pixels1,
+                            const std::vector<Eigen::Vector2d>& pixels2,
+                            const Eigen::Matrix3d& K_inverse, double threshold_pixels,
+                            RansacResult& result)
+{
+    result = RansacResult{};
+    const Eigen::Matrix3d F = K_inverse.transpose() * E * K_inverse;
+    const double threshold = threshold_pixels * threshold_pixels;
+    if (!F.allFinite() || F.norm() == 0.0 || pixels1.size() != pixels2.size()
+        || !std::isfinite(threshold) || threshold_pixels <= 0.0)
+    {
+        return false;
+    }
+    result.essential_matrix = E;
+    result.success = score_model(F.normalized(), pixels1, pixels2, threshold, result.inlier_mask,
+                                 result.inlier_count, result.mean_sampson_error, 0.0);
+    return result.success;
+}
+
+bool estimate_essential_ransac_pixels(const std::vector<Eigen::Vector2d>& points1,
+                                      const std::vector<Eigen::Vector2d>& points2,
+                                      const std::vector<Eigen::Vector2d>& pixels1,
+                                      const std::vector<Eigen::Vector2d>& pixels2,
+                                      const Eigen::Matrix3d& K_inverse, double threshold_pixels,
+                                      RansacResult& result, const RansacConfig& config)
+{
+    if (threshold_pixels <= 0.0)
+    {
+        result = RansacResult{};
+        return false;
+    }
+    return estimate_essential_ransac_impl(points1, points2, result, config, pixels1, pixels2,
+                                          K_inverse, threshold_pixels * threshold_pixels, true);
 }
 
 } // namespace vo

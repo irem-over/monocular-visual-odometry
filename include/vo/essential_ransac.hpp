@@ -36,4 +36,18 @@ bool estimate_essential_ransac(const std::vector<Eigen::Vector2d>& points1,
                                const std::vector<Eigen::Vector2d>& points2, RansacResult& result,
                                const RansacConfig& config = {});
 
+// Pixel-space Sampson classification shared by both essential matrix estimators.
+bool score_essential_pixels(const Eigen::Matrix3d& E,
+                            const std::vector<Eigen::Vector2d>& pixels1,
+                            const std::vector<Eigen::Vector2d>& pixels2,
+                            const Eigen::Matrix3d& K_inverse, double threshold_pixels,
+                            RansacResult& result);
+
+bool estimate_essential_ransac_pixels(const std::vector<Eigen::Vector2d>& points1,
+                                      const std::vector<Eigen::Vector2d>& points2,
+                                      const std::vector<Eigen::Vector2d>& pixels1,
+                                      const std::vector<Eigen::Vector2d>& pixels2,
+                                      const Eigen::Matrix3d& K_inverse, double threshold_pixels,
+                                      RansacResult& result, const RansacConfig& config);
+
 } // namespace vo

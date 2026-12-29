@@ -1,6 +1,7 @@
 #include "vo/essential_ransac.hpp"
 
 #include <Eigen/Geometry>
+#include <Eigen/LU>
 
 #include <algorithm>
 #include <cmath>
@@ -225,6 +226,39 @@ int main()
         expect_failure(points1, invalid_points, config);
         const std::vector<Eigen::Vector2d> too_few(4, Eigen::Vector2d::Zero());
         expect_failure(too_few, too_few, config);
+
+        // A horizontal epipolar line has squared pixel Sampson error dy^2 / 2.
+        Eigen::Matrix3d K;
+        K << 700, 0, 600, 0, 500, 180, 0, 0, 1;
+        Eigen::Matrix3d E;
+        E << 0, 0, 0, 0, 0, -1, 0, 1, 0;
+        const std::vector<Eigen::Vector2d> pixel_a{{600, 180}, {600, 180}};
+        const std::vector<Eigen::Vector2d> pixel_b{{620, 181}, {620, 182}};
+        vo::RansacResult pixel_score;
+        require(vo::score_essential_pixels(E, pixel_a, pixel_b, K.inverse(), 1.0, pixel_score),
+                "Pixel scorer failed.");
+        require(pixel_score.inlier_count == 1 && pixel_score.inlier_mask[0]
+                    && !pixel_score.inlier_mask[1]
+                    && std::abs(pixel_score.mean_sampson_error - 0.5) < 1e-9,
+                "Pixel-space Sampson classification is incorrect.");
+
+        std::vector<Eigen::Vector2d> pixels1, pixels2;
+        for (std::size_t i = 0; i < points1.size(); ++i)
+        {
+            const Eigen::Vector3d a = K * points1[i].homogeneous();
+            const Eigen::Vector3d b = K * points2[i].homogeneous();
+            pixels1.push_back(a.hnormalized());
+            pixels2.push_back(b.hnormalized());
+        }
+        vo::RansacResult pixel_ransac, rescored;
+        require(vo::estimate_essential_ransac_pixels(points1, points2, pixels1, pixels2, K.inverse(),
+                                                     0.5, pixel_ransac, config),
+                "Pixel-space RANSAC failed.");
+        require(vo::score_essential_pixels(pixel_ransac.essential_matrix, pixels1, pixels2,
+                                           K.inverse(), 0.5, rescored),
+                "Shared scorer could not rescore RANSAC estimate.");
+        require(pixel_ransac.inlier_mask == rescored.inlier_mask,
+                "RANSAC and final shared scorer use different masks.");
 
         test_noisy_correspondences();
 
