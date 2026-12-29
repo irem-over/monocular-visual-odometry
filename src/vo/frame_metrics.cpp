@@ -44,6 +44,7 @@ void save_frame_metrics(const std::filesystem::path& path,
            "reference_tracks,matched,reference_match_ratio,essential_valid,inliers,inlier_ratio,"
            "positive_depth_count,pose_valid,scale_valid,applied,mean_sampson_error_px2,"
            "scale,scale_inliers,mean_reprojection_error_px,local_landmarks,"
+           "scale_eligible_points,scale_required_inliers,scale_best_consensus,"
            "load_ms,tracking_ms,pose_ms,scale_ms,update_ms,anchor_ms,processing_ms\n";
 
     for (const auto& m : metrics)
@@ -65,7 +66,13 @@ void save_frame_metrics(const std::filesystem::path& path,
         write_optional(out, m.scale_inliers);
         out << ',';
         write_optional(out, m.mean_reprojection_error_pixels);
-        out << ',' << m.local_landmarks << ',' << m.load_ms << ',' << m.tracking_ms << ','
+        out << ',' << m.local_landmarks << ',';
+        write_optional(out, m.scale_eligible_points);
+        out << ',';
+        write_optional(out, m.scale_required_inliers);
+        out << ',';
+        write_optional(out, m.scale_best_consensus);
+        out << ',' << m.load_ms << ',' << m.tracking_ms << ','
             << m.pose_ms << ',' << m.scale_ms << ',' << m.update_ms << ',' << m.anchor_ms
             << ',' << m.processing_ms() << '\n';
     }

@@ -20,7 +20,8 @@ def frame_row(frame, pose_ms):
         "inlier_ratio": "0.75", "positive_depth_count": "55", "pose_valid": "1",
         "scale_valid": "1", "applied": "1", "mean_sampson_error_px2": "0.25",
         "scale": "1", "scale_inliers": "50", "mean_reprojection_error_px": "0.5",
-        "local_landmarks": "80", "load_ms": "10", "tracking_ms": "2",
+        "local_landmarks": "80", "scale_eligible_points": "70", "scale_required_inliers": "18",
+        "scale_best_consensus": "50", "load_ms": "10", "tracking_ms": "2",
         "pose_ms": str(pose_ms), "scale_ms": "1", "update_ms": "0.5",
         "anchor_ms": "0.5", "processing_ms": str(pose_ms + 4),
     }
@@ -45,6 +46,11 @@ class BenchmarkTests(unittest.TestCase):
             benchmark.write_csv(path, [first])
             with self.assertRaises(ValueError):
                 benchmark.load_metrics(path)
+            first = frame_row(1, 2)
+            first["scale_required_inliers"] = "55"
+            benchmark.write_csv(path, [first])
+            with self.assertRaises(ValueError):
+                benchmark.load_metrics(path)
 
     def test_five_run_protocol(self):
         # Mock only the binary execution; exercise actual CSV validation, hashes,
@@ -60,6 +66,7 @@ class BenchmarkTests(unittest.TestCase):
                 ransac_iterations=100, ransac_threshold_px=1.0, confidence=0.999,
                 seed=42, fast_threshold=20, min_tracks=600, max_tracks=3000, min_inliers=8,
                 scale_min_points=8, scale_min_parallax_deg=0.4, scale_max_error_px=3.0,
+                scale_min_inlier_ratio=0.25,
             )
 
             def fake_run(command, **kwargs):

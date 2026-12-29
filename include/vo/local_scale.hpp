@@ -15,6 +15,7 @@ struct ScaleConfig
     std::size_t min_points = 8;
     double min_parallax_degrees = 0.4;
     double max_reprojection_error_pixels = 3.0;
+    double min_inlier_ratio = 0.25;
 };
 
 struct ScaleObservation
@@ -32,6 +33,9 @@ struct ScaleUpdate
     double scale = 0.0;
     std::size_t inlier_count = 0;
     double mean_reprojection_error_pixels = 0.0;
+    std::size_t eligible_points = 0;
+    std::size_t required_inliers = 0;
+    std::size_t best_consensus = 0;
     LandmarkMap landmarks;
 };
 

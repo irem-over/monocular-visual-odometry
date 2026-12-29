@@ -49,6 +49,9 @@ int main()
         valid.scale_inliers = 50;
         valid.mean_reprojection_error_pixels = 0.5;
         valid.local_landmarks = 90;
+        valid.scale_eligible_points = 75;
+        valid.scale_required_inliers = 19;
+        valid.scale_best_consensus = 50;
         valid.load_ms = 10;
         valid.tracking_ms = 2;
         valid.pose_ms = 3;
@@ -61,6 +64,9 @@ int main()
         rejected.reference_frame = 1;
         rejected.scale_valid = false;
         rejected.local_landmarks = 90;
+        rejected.scale_eligible_points = 40;
+        rejected.scale_required_inliers = 10;
+        rejected.scale_best_consensus = 5;
 
         vo::FrameMetrics unit = valid;
         unit.frame = 3;
@@ -68,6 +74,9 @@ int main()
         unit.scale = 1.0;
         unit.scale_inliers.reset();
         unit.mean_reprojection_error_pixels.reset();
+        unit.scale_eligible_points.reset();
+        unit.scale_required_inliers.reset();
+        unit.scale_best_consensus.reset();
 
         vo::save_frame_metrics(path, {valid, rejected, unit});
 
@@ -75,13 +84,13 @@ int main()
         std::string line;
         std::getline(input, line);
         const auto header = fields(line);
-        test::require(header.size() == 28 && header.back() == "processing_ms",
+        test::require(header.size() == 31 && header.back() == "processing_ms",
                       "Incorrect CSV header");
         std::getline(input, line);
         const auto first = fields(line);
         test::require(first.size() == header.size(), "Incorrect valid row column count");
         test::require(first[4] == "0.8" && first[11] == "0.75", "Incorrect feature/inlier ratios");
-        test::require(first[19] == "0.5" && first[27] == "10.5", "Incorrect reprojection/time");
+        test::require(first[19] == "0.5" && first[30] == "10.5", "Incorrect reprojection/time");
         test::require(std::abs(valid.processing_ms() - 10.5) < 1e-12,
                       "Processing time includes loading or excludes a stage");
 
@@ -91,6 +100,8 @@ int main()
                           && second[14] == "0" && second[15] == "0" && second[19].empty(),
                       "Failed frame must have explicit flags and undefined metrics");
 
+        test::require(second[21] == "40" && second[22] == "10" && second[23] == "5",
+                      "Rejected scale must preserve consensus diagnostics");
         std::getline(input, line);
         const auto third = fields(line);
         test::require(third.size() == header.size() && third[14].empty() && third[17] == "1"

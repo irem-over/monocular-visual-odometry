@@ -131,6 +131,41 @@ int main()
         test::require(std::abs(continued.scale - next_scale) < 0.02,
                       "Scale was not preserved across multiple accepted cameras");
 
+        // Most stored depths are incorrect, but their previous image projections
+        // are still exact. A median-only seed and majority gate cannot recover this case.
+        vo::LandmarkMap contaminated = initial.landmarks;
+        for (auto& [id, point] : contaminated)
+        {
+            if (id >= 20)
+            {
+                // Distinct erroneous depths on the same viewing rays.
+                point *= 0.1 + 0.12 * static_cast<double>(id - 20);
+            }
+        }
+        vo::ScaleConfig robust_config = config;
+        robust_config.max_reprojection_error_pixels = 0.75;
+        const auto minority_observations = observe(current_points, K, R2, expected * d2);
+        vo::ScaleUpdate robust;
+        test::require(vo::estimate_local_scale(contaminated, minority_observations, K, R2, d2,
+                                              robust_config, robust),
+                      "Coherent minority scale consensus was not recovered");
+        test::require(std::abs(robust.scale - expected) < 0.03,
+                      "Minority consensus yielded an incorrect scale");
+        test::require(robust.eligible_points >= 50 && robust.best_consensus >= 20
+                          && robust.best_consensus < robust.eligible_points / 2
+                          && robust.best_consensus >= robust.required_inliers,
+                      "Minority-consensus diagnostics are incorrect");
+
+        robust_config.min_inlier_ratio = 0.9;
+        vo::ScaleUpdate insufficient;
+        test::require(!vo::estimate_local_scale(contaminated, minority_observations, K, R2, d2,
+                                               robust_config, insufficient),
+                      "Insufficient scale consensus was accepted");
+        test::require(insufficient.landmarks.empty() && insufficient.scale == 0.0
+                          && insufficient.best_consensus < insufficient.required_inliers
+                          && insufficient.best_consensus >= 20,
+                      "Rejected estimate lost its diagnostic counts");
+
         // A failed transfer must not overwrite the previous map or return a stale result.
         const auto exact_second = observe(current_points, K, R2, expected * d2);
         const auto map_size = initial.landmarks.size();
@@ -170,7 +205,9 @@ int main()
         std::cout << "Local scale tests passed. Initial: " << initial.scale
                   << ", transferred: " << transferred.scale
                   << ", expected: " << expected
-                  << ", recovered: " << recovered.scale << '\n';
+                  << ", recovered: " << recovered.scale
+                  << ", minority consensus: " << robust.best_consensus << '/'
+                  << robust.eligible_points << ", scale: " << robust.scale << '\n';
         return 0;
     }
     catch (const std::exception& error)

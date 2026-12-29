@@ -50,20 +50,43 @@ double reprojection_error(const Eigen::Matrix3d& K, const Eigen::Vector3d& X,
                                    : std::numeric_limits<double>::infinity();
 }
 
-std::vector<std::size_t> select_inliers(const std::vector<ScaleConstraint>& constraints,
-                                       const Eigen::Matrix3d& K, const Eigen::Vector3d& d,
-                                       double scale, double threshold)
+struct ScaleConsensus
 {
+    double scale = 0.0;
     std::vector<std::size_t> inliers;
+    double squared_error = std::numeric_limits<double>::infinity();
+};
+
+ScaleConsensus score_scale(const std::vector<ScaleConstraint>& constraints,
+                            const Eigen::Matrix3d& K, const Eigen::Vector3d& d,
+                            double scale, double threshold)
+{
+    ScaleConsensus result;
+    result.scale = scale;
+    if (!std::isfinite(scale) || scale <= 0.0)
+    {
+        return result;
+    }
+    result.squared_error = 0.0;
+    const Eigen::Vector3d translation = scale * d;
     for (std::size_t i = 0; i < constraints.size(); ++i)
     {
         const auto& c = constraints[i];
-        if (reprojection_error(K, c.rotated_point + scale * d, c.pixel) <= threshold)
+        const double error = reprojection_error(K, c.rotated_point + translation, c.pixel);
+        if (error <= threshold)
         {
-            inliers.push_back(i);
+            result.inliers.push_back(i);
+            result.squared_error += error * error;
         }
     }
-    return inliers;
+    return result;
+}
+
+bool better_consensus(const ScaleConsensus& candidate, const ScaleConsensus& best)
+{
+    return candidate.inliers.size() > best.inliers.size()
+           || (candidate.inliers.size() == best.inliers.size()
+               && candidate.squared_error < best.squared_error);
 }
 
 bool solve_scale(const std::vector<ScaleConstraint>& constraints,
@@ -165,6 +188,56 @@ bool refine_scale(const std::vector<ScaleConstraint>& constraints,
     return true;
 }
 
+ScaleConsensus find_scale_consensus(const std::vector<ScaleConstraint>& constraints,
+                                    std::vector<double>& estimates, const Eigen::Matrix3d& K,
+                                    const Eigen::Vector3d& direction, const ScaleConfig& config)
+{
+    ScaleConsensus best;
+    if (estimates.empty())
+    {
+        return best;
+    }
+
+    // Sample the sorted one-point LS estimates deterministically. Unlike a median-only
+    // seed, this can recover a coherent minority in a contaminated landmark map.
+    std::sort(estimates.begin(), estimates.end());
+    constexpr std::size_t max_hypotheses = 48;
+    const std::size_t count = std::min(max_hypotheses, estimates.size());
+    const auto consider = [&](double scale)
+    {
+        auto candidate = score_scale(constraints, K, direction, scale,
+                                     config.max_reprojection_error_pixels);
+        if (better_consensus(candidate, best))
+        {
+            best = std::move(candidate);
+        }
+    };
+    consider(estimates[estimates.size() / 2]);
+    for (std::size_t i = 0; i < count; ++i)
+    {
+        const std::size_t index = count == 1 ? 0 : i * (estimates.size() - 1) / (count - 1);
+        consider(estimates[index]);
+    }
+
+    // Refit the best consensus, then minimize true pixel reprojection error. Keep the
+    // original hypothesis if a refit would lose support.
+    if (best.inliers.size() >= config.min_points)
+    {
+        double scale = best.scale;
+        if (solve_scale(constraints, best.inliers, scale)
+            && refine_scale(constraints, best.inliers, K, direction, scale))
+        {
+            consider(scale);
+        }
+        scale = best.scale;
+        if (refine_scale(constraints, best.inliers, K, direction, scale))
+        {
+            consider(scale);
+        }
+    }
+    return best;
+}
+
 bool triangulate_landmark(const ScaleObservation& observation, const Eigen::Matrix3d& K,
                           const Eigen::Matrix3d& K_inverse, const Eigen::Matrix3d& R,
                           const Eigen::Vector3d& t, const ScaleConfig& config,
@@ -200,11 +273,14 @@ bool estimate_local_scale(const LandmarkMap& previous_landmarks,
                           ScaleUpdate& result)
 {
     result = ScaleUpdate{};
+    result.required_inliers = config.min_points;
     if (config.min_points < 5 || observations.size() < config.min_points
         || !std::isfinite(config.min_parallax_degrees) || config.min_parallax_degrees <= 0.0
         || config.min_parallax_degrees >= 90.0
         || !std::isfinite(config.max_reprojection_error_pixels)
-        || config.max_reprojection_error_pixels <= 0.0 || !K.allFinite()
+        || config.max_reprojection_error_pixels <= 0.0
+        || !std::isfinite(config.min_inlier_ratio) || config.min_inlier_ratio <= 0.0
+        || config.min_inlier_ratio > 1.0 || !K.allFinite()
         || K(0, 0) <= 0.0 || K(1, 1) <= 0.0 || std::abs(K.determinant()) < 1e-12
         || !R.allFinite() || !direction.allFinite()
         || std::abs(direction.norm() - 1.0) > 1e-6)
@@ -245,36 +321,24 @@ bool estimate_local_scale(const LandmarkMap& previous_landmarks,
                 estimates.push_back(estimate);
             }
         }
-        const std::size_t required = std::max(config.min_points, (constraints.size() + 1) / 2);
-        if (estimates.size() < required)
+        const std::size_t required = std::max(
+            config.min_points, static_cast<std::size_t>(
+                                   std::ceil(config.min_inlier_ratio * constraints.size())));
+        result.eligible_points = constraints.size();
+        result.required_inliers = required;
+        const auto consensus = find_scale_consensus(constraints, estimates, K, direction, config);
+        result.best_consensus = consensus.inliers.size();
+        if (consensus.inliers.size() < required)
         {
             return false;
         }
 
-        // A median seed limits the effect of grossly inconsistent landmark depths.
-        auto median = estimates.begin() + estimates.size() / 2;
-        std::nth_element(estimates.begin(), median, estimates.end());
-        update.scale = *median;
-        auto inliers = select_inliers(constraints, K, direction, update.scale,
-                                      config.max_reprojection_error_pixels);
-        if (inliers.size() < required || !solve_scale(constraints, inliers, update.scale))
-        {
-            return false;
-        }
-        inliers = select_inliers(constraints, K, direction, update.scale,
-                                config.max_reprojection_error_pixels);
-        if (inliers.size() < required
-            || !refine_scale(constraints, inliers, K, direction, update.scale))
-        {
-            return false;
-        }
-        inliers = select_inliers(constraints, K, direction, update.scale,
-                                config.max_reprojection_error_pixels);
-        if (inliers.size() < required)
-        {
-            return false;
-        }
-        update.inlier_count = inliers.size();
+        update.scale = consensus.scale;
+        update.eligible_points = result.eligible_points;
+        update.required_inliers = required;
+        update.best_consensus = consensus.inliers.size();
+        update.inlier_count = consensus.inliers.size();
+        const auto& inliers = consensus.inliers;
         for (const auto index : inliers)
         {
             const auto& c = constraints[index];
@@ -305,6 +369,14 @@ bool estimate_local_scale(const LandmarkMap& previous_landmarks,
                 initial_error += reprojection_error(K, position->second, observation.current_pixel);
             }
         }
+    }
+    if (previous_landmarks.empty())
+    {
+        result.eligible_points = observations.size();
+        result.best_consensus = update.landmarks.size();
+        update.eligible_points = result.eligible_points;
+        update.required_inliers = config.min_points;
+        update.best_consensus = result.best_consensus;
     }
     if (update.landmarks.size() < config.min_points)
     {

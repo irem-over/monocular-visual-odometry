@@ -133,6 +133,10 @@ Options parse_options(int argc, char* argv[])
         {
             options.config.scale.max_reprojection_error_pixels = read_decimal(value);
         }
+        else if (key == "--scale-min-inlier-ratio")
+        {
+            options.config.scale.min_inlier_ratio = read_decimal(value);
+        }
         else if (key == "--confidence")
         {
             options.config.confidence = read_decimal(value);
@@ -154,6 +158,7 @@ Options parse_options(int argc, char* argv[])
         || options.config.scale.min_parallax_degrees <= 0.0
         || options.config.scale.min_parallax_degrees >= 90.0
         || options.config.scale.max_reprojection_error_pixels <= 0.0
+        || options.config.scale.min_inlier_ratio <= 0.0 || options.config.scale.min_inlier_ratio > 1.0
         || options.sequence.empty() || options.root.empty() || options.output_dir.empty()
         || options.config.ransac.min_inliers < 5
         || options.config.ransac.min_inliers > options.config.tracking.max_tracks
@@ -313,6 +318,7 @@ void save_run_config(const Options& options, std::size_t frames, const Eigen::Ma
         << "scale_min_points=" << config.scale.min_points << '\n'
         << "scale_min_parallax_deg=" << config.scale.min_parallax_degrees << '\n'
         << "scale_max_error_px=" << config.scale.max_reprojection_error_pixels << '\n'
+        << "scale_min_inlier_ratio=" << config.scale.min_inlier_ratio << '\n'
         << "opencv_version=" << CV_VERSION << '\n'
         << "opencv_threads=" << cv::getNumThreads() << '\n'
         << "eigen_version=" << EIGEN_WORLD_VERSION << '.' << EIGEN_MAJOR_VERSION
@@ -354,6 +360,12 @@ void record_metrics(Trajectory& trajectory, const vo::FrameMetrics& common,
     if (use_local_scale)
     {
         metrics.scale_valid = measurement.scale_valid;
+        if (pose.success)
+        {
+            metrics.scale_eligible_points = measurement.scale.eligible_points;
+            metrics.scale_required_inliers = measurement.scale.required_inliers;
+            metrics.scale_best_consensus = measurement.scale.best_consensus;
+        }
         if (measurement.scale_valid)
         {
             metrics.scale = measurement.scale.scale;
@@ -558,7 +570,7 @@ int main(int argc, char* argv[])
                      "--fast-threshold N --min-tracks N --max-tracks N --min-inliers N "
                      "--ransac-threshold-px PX --ransac-iterations N --confidence P --seed N "
                      "--scale-mode local|unit --scale-min-points N --scale-min-parallax-deg DEG "
-                     "--scale-max-error-px PX\n";
+                     "--scale-max-error-px PX --scale-min-inlier-ratio RATIO\n";
         return 0;
     }
     try

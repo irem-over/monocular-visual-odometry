@@ -74,6 +74,14 @@ def load_metrics(path):
                 raise ValueError(f"Invalid scale proposal in {path}: {frame}")
         elif row["mean_reprojection_error_px"] != "":
             raise ValueError(f"Unexpected reprojection value in {path}: {frame}")
+        diagnostic_fields = ("scale_eligible_points", "scale_required_inliers",
+                             "scale_best_consensus")
+        if any(row.get(field, "") != "" for field in diagnostic_fields):
+            eligible, required, best = (int(row[field]) for field in diagnostic_fields)
+            if not 0 <= best <= eligible or required < 5:
+                raise ValueError(f"Invalid scale diagnostics in {path}: {frame}")
+            if row["scale_valid"] == "1" and (best < required or best != int(row["scale_inliers"])):
+                raise ValueError(f"Scale acceptance contradicts consensus: {path}, {frame}")
     return rows
 
 
@@ -170,6 +178,7 @@ def parse_args():
     parser.add_argument("--scale-min-points", type=int, default=8)
     parser.add_argument("--scale-min-parallax-deg", type=float, default=0.4)
     parser.add_argument("--scale-max-error-px", type=float, default=3.0)
+    parser.add_argument("--scale-min-inlier-ratio", type=float, default=0.25)
     args = parser.parse_args()
     if args.repetitions < 5:
         parser.error("--repetitions must be at least 5")
@@ -191,6 +200,7 @@ def benchmark(args):
         "sequence", "frames", "scale_mode", "ransac_iterations", "ransac_threshold_px",
         "confidence", "seed", "fast_threshold", "min_tracks", "max_tracks", "min_inliers",
         "scale_min_points", "scale_min_parallax_deg", "scale_max_error_px",
+        "scale_min_inlier_ratio",
     ):
         command.extend(("--" + name.replace("_", "-"), str(getattr(args, name))))
 

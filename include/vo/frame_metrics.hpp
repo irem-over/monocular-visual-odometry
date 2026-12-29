@@ -28,6 +28,9 @@ struct FrameMetrics
     std::optional<std::size_t> scale_inliers;
     std::optional<double> mean_reprojection_error_pixels;
     std::size_t local_landmarks = 0;
+    std::optional<std::size_t> scale_eligible_points;
+    std::optional<std::size_t> scale_required_inliers;
+    std::optional<std::size_t> scale_best_consensus;
 
     double load_ms = 0.0;
     double tracking_ms = 0.0;
