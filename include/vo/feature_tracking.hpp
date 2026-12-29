@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <vector>
+#include <unordered_map>
 
 #include <opencv2/core.hpp>
 
@@ -43,6 +44,8 @@ class FeatureTracker
     void initialize(const cv::Mat& gray);
     bool advance(const cv::Mat& gray, FeatureMatches& matches);
     std::size_t active_count() const;
+    const std::vector<cv::Point2f>& active_points() const;
+    const std::vector<std::uint64_t>& active_ids() const;
 
   private:
     void replenish(const cv::Mat& gray);
@@ -52,6 +55,17 @@ class FeatureTracker
     std::vector<cv::Point2f> points_;
     std::vector<std::uint64_t> ids_;
     std::uint64_t next_id_ = 0;
+};
+
+// Keeps a reference frame across rejected pose or scale estimates.
+class FeatureAnchor
+{
+  public:
+    void capture(const FeatureTracker& tracker);
+    FeatureMatches match(const FeatureTracker& tracker) const;
+
+  private:
+    std::unordered_map<std::uint64_t, cv::Point2f> points_;
 };
 
 } // namespace vo

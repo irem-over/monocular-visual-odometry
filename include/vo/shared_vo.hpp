@@ -2,6 +2,7 @@
 
 #include "vo/essential_ransac.hpp"
 #include "vo/feature_tracking.hpp"
+#include "vo/local_scale.hpp"
 
 #include <Eigen/Core>
 
@@ -18,13 +19,14 @@ struct SharedVOConfig
 {
     FeatureTrackerConfig tracking;
     RansacConfig ransac;
+    ScaleConfig scale;
     double threshold_pixels = 1.0;
     double confidence = 0.999;
     std::size_t max_frames = 0;
 };
 
 // Maps previous camera coordinates to current camera coordinates.
-// Translation is unit length; metric scale is not estimated at this stage.
+// Translation is a unit direction; scale is applied separately.
 struct RelativePose
 {
     RansacResult essential;

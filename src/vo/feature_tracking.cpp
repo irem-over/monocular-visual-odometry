@@ -183,4 +183,44 @@ std::size_t FeatureTracker::active_count() const
     return points_.size();
 }
 
+const std::vector<cv::Point2f>& FeatureTracker::active_points() const
+{
+    return points_;
+}
+
+const std::vector<std::uint64_t>& FeatureTracker::active_ids() const
+{
+    return ids_;
+}
+
+void FeatureAnchor::capture(const FeatureTracker& tracker)
+{
+    points_.clear();
+    const auto& points = tracker.active_points();
+    const auto& ids = tracker.active_ids();
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        points_.emplace(ids[i], points[i]);
+    }
+}
+
+FeatureMatches FeatureAnchor::match(const FeatureTracker& tracker) const
+{
+    FeatureMatches matches;
+    matches.attempted_count = points_.size();
+    const auto& points = tracker.active_points();
+    const auto& ids = tracker.active_ids();
+    for (std::size_t i = 0; i < points.size(); ++i)
+    {
+        const auto found = points_.find(ids[i]);
+        if (found != points_.end())
+        {
+            matches.previous.push_back(found->second);
+            matches.current.push_back(points[i]);
+            matches.ids.push_back(ids[i]);
+        }
+    }
+    return matches;
+}
+
 } // namespace vo

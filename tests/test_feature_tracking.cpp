@@ -62,6 +62,8 @@ int main()
         tracker.initialize(previous);
         test::require(tracker.active_count() >= 50 && tracker.active_count() <= 200,
                       "Persistent tracker initialization failed");
+        vo::FeatureAnchor anchor;
+        anchor.capture(tracker);
         vo::FeatureMatches first, second;
         test::require(tracker.advance(current, first), "First persistent tracking pair failed");
         cv::Mat third;
@@ -84,6 +86,31 @@ int main()
             }
         }
         test::require(surviving >= 50, "Too few persistent IDs across adjacent pairs");
+
+        // No pose was committed between the first and third images.
+        const auto recovered = anchor.match(tracker);
+        std::unordered_map<std::uint64_t, cv::Point2f> initial_points;
+        for (std::size_t i = 0; i < first.size(); ++i)
+        {
+            initial_points.emplace(first.ids[i], first.previous[i]);
+        }
+        test::require(recovered.size() >= 50, "Anchor could not recover persistent correspondences");
+        for (std::size_t i = 0; i < recovered.size(); ++i)
+        {
+            const auto found = initial_points.find(recovered.ids[i]);
+            test::require(found != initial_points.end()
+                              && cv::norm(found->second - recovered.previous[i]) < 1e-6,
+                          "Rejected frame changed the reference coordinates");
+        }
+        anchor.capture(tracker);
+        const auto refreshed = anchor.match(tracker);
+        test::require(refreshed.size() == tracker.active_count(),
+                      "Anchor did not include all active features");
+        for (std::size_t i = 0; i < refreshed.size(); ++i)
+        {
+            test::require(cv::norm(refreshed.previous[i] - refreshed.current[i]) < 1e-6,
+                          "Accepted frame did not refresh reference coordinates");
+        }
         if (first.size() >= tracker_config.min_tracks)
         {
             test::require(surviving == second.size(), "Features replenished above threshold");
