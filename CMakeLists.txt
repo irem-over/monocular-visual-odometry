@@ -13,6 +13,7 @@ add_library(dataset_lib
     src/dataset/calibration.cpp
     src/dataset/pose.cpp
     src/dataset/kitti_dataset.cpp
+    src/dataset/tum_dataset.cpp
 )
 
 target_include_directories(dataset_lib PUBLIC
@@ -36,6 +37,7 @@ add_library(vo_lib
     src/vo/shared_vo.cpp
     src/vo/local_scale.cpp
     src/vo/frame_metrics.cpp
+    src/vo/trajectory_output.cpp
 )
 
 target_link_libraries(vo_lib PUBLIC dataset_lib)
@@ -91,6 +93,12 @@ target_link_libraries(test_local_scale PRIVATE vo_lib)
 add_executable(test_frame_metrics tests/test_frame_metrics.cpp)
 target_link_libraries(test_frame_metrics PRIVATE vo_lib)
 
+add_executable(test_tum_dataset tests/test_tum_dataset.cpp)
+target_link_libraries(test_tum_dataset PRIVATE dataset_lib)
+
+add_executable(test_trajectory_output tests/test_trajectory_output.cpp)
+target_link_libraries(test_trajectory_output PRIVATE vo_lib)
+
 include(CTest)
 if(BUILD_TESTING)
     add_test(NAME test_kitti_loader COMMAND test_kitti_loader)
@@ -105,4 +113,6 @@ if(BUILD_TESTING)
     add_test(NAME test_shared_vo COMMAND test_shared_vo)
     add_test(NAME test_local_scale COMMAND test_local_scale)
     add_test(NAME test_frame_metrics COMMAND test_frame_metrics)
+    add_test(NAME test_tum_dataset COMMAND test_tum_dataset)
+    add_test(NAME test_trajectory_output COMMAND test_trajectory_output)
 endif()

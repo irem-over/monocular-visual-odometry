@@ -1,8 +1,10 @@
 #pragma once
 
+#include <Eigen/Core>
 #include <cstddef>
 #include <filesystem>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace vo
@@ -23,6 +25,8 @@ struct FrameMetrics
     bool pose_valid = false;
     std::optional<bool> scale_valid;
     bool applied = false;
+    std::optional<Eigen::Matrix3d> essential_matrix;
+    std::string rejection_reason;
     std::optional<double> mean_sampson_error_pixels_squared;
     std::optional<double> scale;
     std::optional<std::size_t> scale_inliers;

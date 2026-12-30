@@ -64,6 +64,18 @@ def load_metrics(path):
             raise ValueError(f"Invalid timing in {path}: {frame}")
         if not math.isclose(sum(timings[:len(TIMING_FIELDS)]), timings[-1], abs_tol=1e-7):
             raise ValueError(f"Processing time does not equal the stage sum: {path}, {frame}")
+        matrix = [row[f"E{r}{c}"] for r in range(3) for c in range(3)]
+        if row["essential_valid"] == "1":
+            if not all(value and math.isfinite(float(value)) for value in matrix):
+                raise ValueError(f"Invalid essential matrix in {path}: {frame}")
+        elif row["essential_valid"] != "0" or any(matrix):
+            raise ValueError(f"Unexpected essential matrix in {path}: {frame}")
+        if row["applied"] == "1" and row["rejection_reason"]:
+            raise ValueError(f"Unexpected rejection reason in {path}: {frame}")
+        if row["applied"] == "0" and row["rejection_reason"] not in (
+            "essential", "pose", "scale", "paired_scale",
+        ):
+            raise ValueError(f"Missing rejection reason in {path}: {frame}")
         if row["applied"] not in ("0", "1"):
             raise ValueError(f"Invalid acceptance flag in {path}: {frame}")
         if row["scale_valid"] == "1":
@@ -245,11 +257,11 @@ def benchmark(args):
         elif config != expected_config:
             raise ValueError(f"Effective VO settings changed in run {repetition}")
 
-        rows = {version: load_metrics(run_dir / f"{version}_metrics.csv") for version in VERSIONS}
+        rows = {version: load_metrics(run_dir / version / f"{version}_metrics.csv") for version in VERSIONS}
         validate_pair(rows["v1"], rows["v2"], args.scale_mode)
         for version in VERSIONS:
             result, times = run_statistics(
-                repetition, version, rows[version], run_dir / f"{version}.txt"
+                repetition, version, rows[version], run_dir / version / f"{version}.txt"
             )
             run_rows.append(result)
             frame_times[version].extend(times)

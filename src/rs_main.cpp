@@ -1,6 +1,8 @@
+#include "dataset/tum_dataset.hpp"
 #include "vo/baseline_vo.hpp"
-#include "vo/shared_vo.hpp"
 #include "vo/frame_metrics.hpp"
+#include "vo/shared_vo.hpp"
+#include "vo/trajectory_output.hpp"
 #include "vo/vo_utils.hpp"
 
 #include <algorithm>
@@ -14,7 +16,9 @@
 #include <iostream>
 #include <limits>
 #include <locale>
+#include <opencv2/calib3d.hpp>
 #include <opencv2/core/version.hpp>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -25,8 +29,9 @@ namespace
 
 struct Options
 {
-    std::filesystem::path root = "data/kitti";
-    std::string sequence = "00";
+    std::string dataset = "kitti";
+    std::filesystem::path root;
+    std::string sequence;
     std::filesystem::path output_dir = "results/rs";
     std::string version = "compare";
     std::string scale_mode = "local";
@@ -73,9 +78,9 @@ Options parse_options(int argc, char* argv[])
         {
             options.version = value;
         }
-        else if (key == "--dataset" && value == "kitti")
+        else if (key == "--dataset")
         {
-            continue;
+            options.dataset = value;
         }
         else if (key == "--root")
         {
@@ -151,7 +156,18 @@ Options parse_options(int argc, char* argv[])
         }
     }
 
-    if ((options.version != "v1" && options.version != "v2" && options.version != "compare")
+    if (options.root.empty())
+    {
+        options.root = options.dataset == "tum" ? "data/tum" : "data/kitti";
+    }
+    if (options.sequence.empty())
+    {
+        options.sequence = options.dataset == "tum" ? "freiburg1_xyz" : "00";
+    }
+    if ((options.dataset != "kitti" && options.dataset != "tum")
+        || (options.dataset == "tum" && options.sequence != "freiburg1_xyz"
+            && options.sequence != "rgbd_dataset_freiburg1_xyz")
+        || (options.version != "v1" && options.version != "v2" && options.version != "compare")
         || (options.scale_mode != "local" && options.scale_mode != "unit")
         || options.config.scale.min_points < 5
         || options.config.scale.min_points > options.config.tracking.max_tracks
@@ -261,9 +277,17 @@ struct Trajectory
         }
     }
 
-    void save(const std::filesystem::path& path, bool use_local_scale) const
+    void save(const std::filesystem::path& output_dir, const std::string& version,
+              bool use_local_scale, std::span<const double> timestamps) const
     {
-        if (!vo::save_kitti_trajectory(poses, path))
+        const auto directory = output_dir / version;
+        std::filesystem::create_directories(directory);
+        const auto path = directory / (version + ".txt");
+        if (!timestamps.empty())
+        {
+            vo::save_tum_trajectory(poses, timestamps, path);
+        }
+        else if (!vo::save_kitti_trajectory(poses, path))
         {
             throw std::runtime_error("Failed to save trajectory: " + path.string());
         }
@@ -277,6 +301,9 @@ struct Trajectory
         {
             return;
         }
+        const auto ply_path = directory / "local_landmarks.ply";
+        vo::save_local_landmarks_ply(landmarks, poses.back(), ply_path);
+        std::cout << "  Local point cloud: " << ply_path << '\n';
         std::cout << "  Valid scale proposals: " << valid_scale_proposals
                   << " | Scale initialized: " << (successful_pairs > 0 ? "yes" : "no")
                   << " | Transferred scales: " << transferred_scales
@@ -293,14 +320,15 @@ struct Trajectory
     }
 };
 
-void save_run_config(const Options& options, std::size_t frames, const Eigen::Matrix3d& K)
+void save_run_config(const Options& options, std::size_t frames, const Eigen::Matrix3d& K,
+                     std::span<const double> distortion)
 {
     const auto path = options.output_dir / "run_config.txt";
     std::ofstream out(path);
     out.imbue(std::locale::classic());
     out << std::setprecision(17);
     const auto& config = options.config;
-    out << "dataset=kitti\n"
+    out << "dataset=" << options.dataset << '\n'
         << "root=" << std::filesystem::absolute(options.root).lexically_normal().string() << '\n'
         << "sequence=" << options.sequence << '\n'
         << "version=" << options.version << '\n'
@@ -335,7 +363,20 @@ void save_run_config(const Options& options, std::size_t frames, const Eigen::Ma
             out << K(row, col);
         }
     }
-    out << '\n';
+    out << '\n' << "trajectory_format=" << options.dataset << '\n';
+    if (!distortion.empty())
+    {
+        out << "rgb_distortion=";
+        for (std::size_t i = 0; i < distortion.size(); ++i)
+        {
+            if (i != 0)
+            {
+                out << ',';
+            }
+            out << distortion[i];
+        }
+        out << '\n';
+    }
     out.close();
     if (!out)
     {
@@ -353,6 +394,29 @@ void record_metrics(Trajectory& trajectory, const vo::FrameMetrics& common,
     metrics.positive_depth_count = pose.positive_depth_count;
     metrics.pose_valid = pose.success;
     metrics.applied = measurement.applied;
+    if (pose.essential.success)
+    {
+        metrics.essential_matrix = pose.essential.essential_matrix;
+    }
+    if (!measurement.applied)
+    {
+        if (!pose.essential.success)
+        {
+            metrics.rejection_reason = "essential";
+        }
+        else if (!pose.success)
+        {
+            metrics.rejection_reason = "pose";
+        }
+        else if (use_local_scale && !measurement.scale_valid)
+        {
+            metrics.rejection_reason = "scale";
+        }
+        else
+        {
+            metrics.rejection_reason = "paired_scale";
+        }
+    }
     if (metrics.inliers > 0 && std::isfinite(pose.essential.mean_sampson_error))
     {
         metrics.mean_sampson_error_pixels_squared = pose.essential.mean_sampson_error;
@@ -386,22 +450,54 @@ void record_metrics(Trajectory& trajectory, const vo::FrameMetrics& common,
     trajectory.metrics.push_back(metrics);
 }
 
-void run(const Options& options)
+void run_sequence(const Options& options, dataset::ImageSequence& sequence,
+                  const Eigen::Matrix3d& K, std::span<const double> timestamps = {},
+                  std::span<const double> distortion = {})
 {
     vo::FeatureTracker tracker(options.config.tracking);
-    dataset::KittiDataset dataset(options.root, options.sequence);
-    auto& sequence = dataset.get_image_sequence();
-    const auto& K = dataset.get_calibration().intrinsic_matrix;
+    const std::size_t total_frames = sequence.get_frame_count();
     const std::size_t frames = options.config.max_frames == 0
-                                   ? dataset.get_total_frames()
-                                   : std::min(options.config.max_frames, dataset.get_total_frames());
-    if (frames == 0)
+                                   ? total_frames
+                                   : std::min(options.config.max_frames, total_frames);
+    if (frames == 0 || (!timestamps.empty() && timestamps.size() != total_frames))
     {
-        throw std::runtime_error("Dataset contains no frames");
+        throw std::runtime_error("Invalid dataset frame count");
+    }
+    if (!timestamps.empty())
+    {
+        timestamps = timestamps.first(frames);
     }
 
+    cv::Mat map_x, map_y;
+    if (!distortion.empty())
+    {
+        const cv::Matx33d camera(K(0, 0), K(0, 1), K(0, 2), K(1, 0), K(1, 1), K(1, 2),
+                                K(2, 0), K(2, 1), K(2, 2));
+        const std::vector<double> coefficients(distortion.begin(), distortion.end());
+        cv::initUndistortRectifyMap(camera, coefficients, cv::Mat(), camera, cv::Size(640, 480),
+                                    CV_32FC1, map_x, map_y);
+    }
+    const auto read_frame = [&](cv::Mat& gray)
+    {
+        if (!vo::detail::read_next_gray_frame(sequence, gray))
+        {
+            return false;
+        }
+        if (!map_x.empty())
+        {
+            if (gray.size() != map_x.size())
+            {
+                throw std::runtime_error("Freiburg 1 RGB images must be 640 x 480");
+            }
+            cv::Mat undistorted;
+            cv::remap(gray, undistorted, map_x, map_y, cv::INTER_LINEAR);
+            gray = std::move(undistorted);
+        }
+        return true;
+    };
+
     cv::Mat gray;
-    if (!vo::detail::read_next_gray_frame(sequence, gray))
+    if (!read_frame(gray))
     {
         throw std::runtime_error("Cannot read first frame");
     }
@@ -425,7 +521,7 @@ void run(const Options& options)
         common.reference_frame = use_local_scale ? reference_frame : frame - 1;
         common.load_ms = measure_ms([&]
         {
-            if (!vo::detail::read_next_gray_frame(sequence, gray))
+            if (!read_frame(gray))
             {
                 throw std::runtime_error("Cannot read frame " + std::to_string(frame));
             }
@@ -536,14 +632,14 @@ void run(const Options& options)
     }
 
     std::filesystem::create_directories(options.output_dir);
-    save_run_config(options, frames, K);
+    save_run_config(options, frames, K, distortion);
     if (run_v1)
     {
-        v1.save(options.output_dir / "v1.txt", use_local_scale);
+        v1.save(options.output_dir, "v1", use_local_scale, timestamps);
     }
     if (run_v2)
     {
-        v2.save(options.output_dir / "v2.txt", use_local_scale);
+        v2.save(options.output_dir, "v2", use_local_scale, timestamps);
     }
     std::cout << "Matched observations: " << matched << '\n';
     if (run_v1 && run_v2)
@@ -559,18 +655,45 @@ void run(const Options& options)
     }
 }
 
+void run(const Options& options)
+{
+    if (options.dataset == "kitti")
+    {
+        dataset::KittiDataset input(options.root, options.sequence);
+        run_sequence(options, input.get_image_sequence(), input.get_calibration().intrinsic_matrix);
+        return;
+    }
+
+    auto directory = options.root;
+    const auto standard = options.root / "rgbd_dataset_freiburg1_xyz";
+    const auto short_name = options.root / "freiburg1_xyz";
+    if (std::filesystem::is_directory(standard))
+    {
+        directory = standard;
+    }
+    else if (std::filesystem::is_directory(short_name))
+    {
+        directory = short_name;
+    }
+    dataset::TumDataset input(directory);
+    run_sequence(options, input.get_image_sequence(), input.get_calibration().intrinsic_matrix,
+                 input.get_timestamps(), input.get_distortion());
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
 {
     if (argc == 2 && std::string_view(argv[1]) == "--help")
     {
-        std::cout << "monocular_vo_rs --version v1|v2|compare --dataset kitti --root PATH "
+        std::cout << "monocular_vo_rs --version v1|v2|compare --dataset kitti|tum --root PATH "
                      "--sequence ID --output-dir PATH --frames N (0 = all) "
                      "--fast-threshold N --min-tracks N --max-tracks N --min-inliers N "
                      "--ransac-threshold-px PX --ransac-iterations N --confidence P --seed N "
                      "--scale-mode local|unit --scale-min-points N --scale-min-parallax-deg DEG "
-                     "--scale-max-error-px PX --scale-min-inlier-ratio RATIO\n";
+                     "--scale-max-error-px PX --scale-min-inlier-ratio RATIO\n"
+                     "TUM: freiburg1_xyz RGB images only; root is the sequence or RGB folder.\n"
+                     "Outputs: v1/ and v2/ subdirectories; local mode also exports PLY.\n";
         return 0;
     }
     try

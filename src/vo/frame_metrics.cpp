@@ -45,7 +45,8 @@ void save_frame_metrics(const std::filesystem::path& path,
            "positive_depth_count,pose_valid,scale_valid,applied,mean_sampson_error_px2,"
            "scale,scale_inliers,mean_reprojection_error_px,local_landmarks,"
            "scale_eligible_points,scale_required_inliers,scale_best_consensus,"
-           "load_ms,tracking_ms,pose_ms,scale_ms,update_ms,anchor_ms,processing_ms\n";
+           "load_ms,tracking_ms,pose_ms,scale_ms,update_ms,anchor_ms,"
+           "E00,E01,E02,E10,E11,E12,E20,E21,E22,rejection_reason,processing_ms\n";
 
     for (const auto& m : metrics)
     {
@@ -73,8 +74,19 @@ void save_frame_metrics(const std::filesystem::path& path,
         out << ',';
         write_optional(out, m.scale_best_consensus);
         out << ',' << m.load_ms << ',' << m.tracking_ms << ','
-            << m.pose_ms << ',' << m.scale_ms << ',' << m.update_ms << ',' << m.anchor_ms
-            << ',' << m.processing_ms() << '\n';
+            << m.pose_ms << ',' << m.scale_ms << ',' << m.update_ms << ',' << m.anchor_ms;
+        for (int row = 0; row < 3; ++row)
+        {
+            for (int col = 0; col < 3; ++col)
+            {
+                out << ',';
+                if (m.essential_matrix)
+                {
+                    out << (*m.essential_matrix)(row, col);
+                }
+            }
+        }
+        out << ',' << m.rejection_reason << ',' << m.processing_ms() << '\n';
     }
 
     out.close();

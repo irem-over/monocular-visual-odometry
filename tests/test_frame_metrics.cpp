@@ -41,6 +41,9 @@ int main()
         valid.inliers = 60;
         valid.positive_depth_count = 55;
         valid.essential_valid = true;
+        Eigen::Matrix3d E;
+        E << 0.0, -1.0, 0.0, 1.0, 0.0, -2.0, 0.0, 2.0, 0.0;
+        valid.essential_matrix = E;
         valid.pose_valid = true;
         valid.scale_valid = true;
         valid.applied = true;
@@ -63,6 +66,7 @@ int main()
         rejected.frame = 2;
         rejected.reference_frame = 1;
         rejected.scale_valid = false;
+        rejected.rejection_reason = "essential";
         rejected.local_landmarks = 90;
         rejected.scale_eligible_points = 40;
         rejected.scale_required_inliers = 10;
@@ -84,13 +88,17 @@ int main()
         std::string line;
         std::getline(input, line);
         const auto header = fields(line);
-        test::require(header.size() == 31 && header.back() == "processing_ms",
+        test::require(header.size() == 41 && header.back() == "processing_ms",
                       "Incorrect CSV header");
         std::getline(input, line);
         const auto first = fields(line);
         test::require(first.size() == header.size(), "Incorrect valid row column count");
         test::require(first[4] == "0.8" && first[11] == "0.75", "Incorrect feature/inlier ratios");
-        test::require(first[19] == "0.5" && first[30] == "10.5", "Incorrect reprojection/time");
+        test::require(first[19] == "0.5" && first.back() == "10.5", "Incorrect reprojection/time");
+        test::require(header[30] == "E00" && header[38] == "E22" &&
+                          header[39] == "rejection_reason" && first[31] == "-1" &&
+                          first[35] == "-2" && first[37] == "2" && first[39].empty(),
+                      "Selected E must be serialized in row-major order");
         test::require(std::abs(valid.processing_ms() - 10.5) < 1e-12,
                       "Processing time includes loading or excludes a stage");
 
@@ -99,6 +107,12 @@ int main()
         test::require(second.size() == header.size() && second[4].empty() && second[11].empty()
                           && second[14] == "0" && second[15] == "0" && second[19].empty(),
                       "Failed frame must have explicit flags and undefined metrics");
+
+        for (std::size_t i = 30; i < 39; ++i)
+        {
+            test::require(second[i].empty(), "Rejected E must not contain fabricated values");
+        }
+        test::require(second[39] == "essential", "Rejection reason was not recorded");
 
         test::require(second[21] == "40" && second[22] == "10" && second[23] == "5",
                       "Rejected scale must preserve consensus diagnostics");

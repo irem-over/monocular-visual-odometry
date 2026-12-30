@@ -24,6 +24,8 @@ def frame_row(frame, pose_ms):
         "scale_best_consensus": "50", "load_ms": "10", "tracking_ms": "2",
         "pose_ms": str(pose_ms), "scale_ms": "1", "update_ms": "0.5",
         "anchor_ms": "0.5", "processing_ms": str(pose_ms + 4),
+        **{f"E{r}{c}": str(int(r == c and r != 2)) for r in range(3) for c in range(3)},
+        "rejection_reason": "",
     }
 
 
@@ -52,6 +54,22 @@ class BenchmarkTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 benchmark.load_metrics(path)
 
+    def test_essential_matrix_and_rejection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "metrics.csv"
+            row = frame_row(1, 2)
+            benchmark.write_csv(path, [row])
+            self.assertEqual(len(benchmark.load_metrics(path)), 1)
+            row["E00"] = "nan"
+            benchmark.write_csv(path, [row])
+            with self.assertRaises(ValueError):
+                benchmark.load_metrics(path)
+            row = frame_row(1, 2)
+            row["applied"] = "0"
+            benchmark.write_csv(path, [row])
+            with self.assertRaises(ValueError):
+                benchmark.load_metrics(path)
+
     def test_five_run_protocol(self):
         # Mock only the binary execution; exercise actual CSV validation, hashes,
         # configuration checks, per-run statistics and final summary.
@@ -76,8 +94,10 @@ class BenchmarkTests(unittest.TestCase):
                 (run_dir / "run_config.txt").write_text("same settings\n", encoding="utf-8")
                 for index, version in enumerate(benchmark.VERSIONS):
                     rows = [frame_row(frame, repetition + index) for frame in (1, 2)]
-                    benchmark.write_csv(run_dir / f"{version}_metrics.csv", rows)
-                    (run_dir / f"{version}.txt").write_text("pose\npose\npose\n", encoding="utf-8")
+                    version_dir = run_dir / version
+                    version_dir.mkdir()
+                    benchmark.write_csv(version_dir / f"{version}_metrics.csv", rows)
+                    (version_dir / f"{version}.txt").write_text("pose\npose\npose\n", encoding="utf-8")
 
             with patch.object(benchmark, "optional_command", return_value=None), \
                     patch.object(benchmark, "subprocess") as runner, \
