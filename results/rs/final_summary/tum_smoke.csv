@@ -1,0 +1,3 @@
+version,frames,applied_pairs,attempted_pairs,applied_pct,tracking_pct,inlier_pct,mean_reprojection_px,reprojection_pairs
+v1,100,75,99,75.75757575757575,99.30752926441544,91.3777422054062,,0
+v2,100,99,99,100.0,99.30752926441544,93.52299875092469,,0

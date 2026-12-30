@@ -9,7 +9,7 @@ lib/
 .idea/
 *.save
 
-# Datasets
+# Datasets and archives
 data/
 *.zip
 *.tar.gz
@@ -17,17 +17,20 @@ data/
 # Python evaluation environment
 evo312/
 __pycache__/
+*.pyc
 
 # Local trajectory outputs (existing tracked results remain tracked)
 /results/*.txt
 /results/refactor_validation/
 /results/final_validation/
-
-cat >> .gitignore <<'EOF'
+/results/demo/
 
 # Week 12 generated evaluation outputs
 /results/week12/**/*.txt
 /results/week12/**/*.png
 !/results/week12/**/*trajectories.png
 !/results/week12/**/*stats.png
-EOF
+
+# RS: keep only the curated final summary in version control
+/results/rs/*
+!/results/rs/final_summary/
